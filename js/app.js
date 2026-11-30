@@ -233,7 +233,7 @@ function updateVisibleDailyProgress(settings = driveSync.getSettings()) {
 
 function currentSmartReminderPlan(settingsOverride = {}, now = new Date()) {
   const settings = { ...driveSync.getSettings(), ...settingsOverride };
-  const { reviewsToday, dailyGoal, currentStreak } = getStreakSummary(settings, now);
+  const { reviewsToday, dailyGoal, currentStreak, bankedFreezes } = getStreakSummary(settings, now);
   const practiceWords = getScheduledPracticeWords(driveSync);
   const dueCount = buildScheduledPracticeSession(practiceWords, settings, { now }).wordCount;
   return buildReminderSchedule({
@@ -248,6 +248,7 @@ function currentSmartReminderPlan(settingsOverride = {}, now = new Date()) {
     reviewsToday,
     dailyGoal,
     streak: currentStreak,
+    bankedFreezes,
     now
   });
 }

@@ -28,10 +28,10 @@ function animateProgress(fill, from) {
 export function updatePracticeProgress(rail, completed, total) {
   const fill = rail.querySelector('span');
   const from = progressFraction(fill);
+  fill.getAnimations?.().forEach(animation => animation.cancel());
   rail.setAttribute('aria-valuemax', String(total));
   rail.setAttribute('aria-valuenow', String(completed));
-  if (rail.classList.contains('is-segmented')) rail.style.setProperty('--practice-completed', completed);
-  fill.style.width = `${total ? 100 * completed / total : 0}%`;
+  fill.style.width = `${total ? Math.round(completed / total * 100) : 0}%`;
   if (!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) animateProgress(fill, from);
 }
 
@@ -40,7 +40,7 @@ export function renderPracticeFrame(container, markup, { key, result = '', step 
   const previous = frameStates.get(container.firstElementChild);
   const sameQuestion = previous?.key === key;
   const motion = !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  const progressSelector = '.review-progress > span, .exercise-progress > i > b';
+  const progressSelector = '.practice-progress > span';
   const from = previous && motion ? progressFraction(container.querySelector(progressSelector)) : 0;
   const hadFocus = container.contains?.(container.ownerDocument?.activeElement);
   talkingMascots.get(container)?.();
@@ -56,8 +56,12 @@ export function renderPracticeFrame(container, markup, { key, result = '', step 
     : result !== previous.result && result ? result
       : step !== previous.step ? stepMotion : '';
   if (motion) animateProgress(node.querySelector(progressSelector), from);
-  if (hadFocus && result && result !== previous?.result) {
-    node.querySelector('[data-practice-continue]')?.focus({ preventScroll: true });
+  if (result && result !== previous?.result) {
+    const next = node.querySelector('[data-practice-continue]');
+    if (hadFocus) next?.focus({ preventScroll: true });
+    if (globalThis.matchMedia?.('(max-width: 560px)').matches) {
+      next?.scrollIntoView({ block: 'nearest' });
+    }
   }
 }
 
@@ -86,12 +90,15 @@ export function answerEncouragement({ correct, recallType = 'recognition', hints
   return 'You matched the meaning';
 }
 
+export function renderPracticeProgress({ completed, total, label = 'Exercise progress' }) {
+  const percent = total ? Math.round(completed / total * 100) : 0;
+  return `<div class="review-progress practice-progress" role="progressbar" aria-label="${escapeHtml(label)}" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${completed}"><span style="width:${percent}%"></span></div>`;
+}
+
 export function renderPracticeHeader({ exitId, label, current, total, score, answered = false }) {
-  const progress = practiceProgress({ current, total, score, answered });
-  const segmented = total >= 2 && total <= 10;
-  const segments = segmented ? ` style="--practice-segments:${total};--practice-completed:${progress.completed}"` : '';
-  return `<div class="practice-topline"><button class="status-pill offline" id="${escapeHtml(exitId)}"><i class="fa-solid fa-arrow-left"></i> Dashboard</button><span>${escapeHtml(label ? `${label} · ` : '')}${current + 1} of ${total}</span><strong>${escapeHtml(progress.status)}</strong></div>
-    <div class="review-progress${segmented ? ' is-segmented' : ''}" role="progressbar" aria-label="Exercise progress" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${progress.completed}"${segments}><span style="width:${progress.percent}%"></span></div>`;
+  const { completed, status } = practiceProgress({ current, total, score, answered });
+  return `<div class="practice-topline"><button class="status-pill offline practice-exit" id="${escapeHtml(exitId)}" aria-label="Dashboard"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i><span class="practice-exit-label">Dashboard</span></button><span>${escapeHtml(label ? `${label} · ` : '')}${current + 1} of ${total}</span><strong>${escapeHtml(status)}</strong></div>
+    ${renderPracticeProgress({ completed, total })}`;
 }
 
 export function renderChoiceGrid({ options, targetId, selectedId = null, attribute = 'data-choice' }) {

@@ -57,7 +57,7 @@ export function renderUseItMode(container, onNavigate) {
         if (result.correct) { score += 1; combo += 1; } else combo = 0;
         const shell = exerciseRoot.parentElement;
         shell?.classList.toggle('is-hot-combo', combo >= 3);
-        const rail = shell?.querySelector('.review-progress');
+        const rail = shell?.querySelector('.practice-progress');
         if (rail) updatePracticeProgress(rail, index + 1, words.length);
         recordExerciseResult({ wordId: word.id, exerciseType: 'use-it', correct: result.correct, responseTimeMs: performance.now() - startedAt, hintsUsed: 0, recallType: 'productive', producedUnaided: true, learnerResponse: sentence });
         window.dispatchEvent(new CustomEvent('keepvocab:progress'));

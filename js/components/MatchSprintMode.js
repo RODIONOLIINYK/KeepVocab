@@ -1,4 +1,4 @@
-import { renderPracticeFrame } from './PracticeElements.js?v=18915';
+import { renderPracticeFrame, renderPracticeProgress } from './PracticeElements.js?v=18915';
 import { definitionForLearning } from '../services/learningDefinitions.js?v=18908';
 import { driveSync } from '../services/driveSync.js?v=18908';
 import { recordExerciseResult } from '../services/exerciseResult.js?v=18908';
@@ -47,7 +47,6 @@ export function renderMatchSprintMode(container, onNavigate) {
   let correctPair = null;
   let resolvingPair = false;
   let animateBoard = true;
-  let progressCelebration = false;
   let mistakes = 0;
   let disposed = false;
   let feedbackTimer = null;
@@ -92,7 +91,6 @@ export function renderMatchSprintMode(container, onNavigate) {
         selectedDefinition = null;
         attemptStartedAt = null;
         resolvingPair = false;
-        progressCelebration = true;
         if (matched.size === round.length) complete();
         else updateAnimatedLayout(container, render, {
           selector: '.match-tile',
@@ -123,7 +121,6 @@ export function renderMatchSprintMode(container, onNavigate) {
 
   function render() {
     if (disposed) return;
-    const progress = Math.round(matched.size / round.length * 100);
     const tile = (word, kind, index) => {
       const selected = kind === 'term' ? selectedTerm === word.id : selectedDefinition === word.id;
       const wrong = wrongPair && wrongPair[kind] === word.id;
@@ -134,13 +131,12 @@ export function renderMatchSprintMode(container, onNavigate) {
       return `<button class="match-tile ${kind}${selected ? ' selected' : ''}${wrong ? ' wrong' : ''}${correct ? ' correct-match' : ''}${animateBoard ? ' tile-enter' : ''}" style="--match-delay:${Math.min(index, 6) * 35}ms" data-match-kind="${kind}" data-match-id="${escapeHtml(word.id)}" aria-pressed="${selected}"${resolvingPair ? ' disabled' : ''}>${content}${correct ? '<i class="fa-solid fa-check match-correct-check" aria-hidden="true"></i>' : ''}</button>`;
     };
     renderPracticeFrame(container, `<section class="full-view-stack"><div class="spec-card match-shell">
-      <div class="practice-topline"><button class="status-pill offline" id="match-exit"><i class="fa-solid fa-arrow-left"></i> Dashboard</button><span>${matched.size} of ${round.length} pairs</span><strong id="match-timer">${elapsedSeconds}s</strong></div>
-      <div class="review-progress match-progress" role="progressbar" aria-label="Matched pairs" aria-valuemin="0" aria-valuemax="${round.length}" aria-valuenow="${matched.size}"><span class="${progressCelebration ? 'progress-celebrate' : ''}" style="width:${progress}%"></span></div>
+      <div class="practice-topline"><button class="status-pill offline practice-exit" id="match-exit" aria-label="Dashboard"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i><span class="practice-exit-label">Dashboard</span></button><span>${matched.size} of ${round.length} pairs</span><strong id="match-timer">${elapsedSeconds}s</strong></div>
+      ${renderPracticeProgress({ completed: matched.size, total: round.length, label: 'Matched pairs' })}
       <div class="match-intro"><div class="practice-icon match-icon"><i class="fa-solid fa-stopwatch"></i></div><div><h2>Match Sprint</h2><p>Tap a word, then tap its exact meaning. The most difficult meanings appear first.</p></div><span>${mistakes} mistake${mistakes === 1 ? '' : 's'}</span></div>
       <div class="match-board" aria-label="Word and definition matching board"><div class="match-column"><h3>Words</h3>${getUnmatchedWords(terms, matched).map((word, index) => tile(word, 'term', index)).join('')}</div><div class="match-column"><h3>Meanings</h3>${getUnmatchedWords(definitions, matched).map((word, index) => tile(word, 'definition', index)).join('')}</div></div>
     </div></section>`, { key: 'match' });
     animateBoard = false;
-    progressCelebration = false;
     container.querySelector('#match-exit').addEventListener('click', () => go('dashboard', onNavigate));
     container.querySelectorAll('[data-match-kind]').forEach(button => button.addEventListener('click', () => {
       if (resolvingPair) return;

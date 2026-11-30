@@ -10,9 +10,9 @@ export const REMINDER_HORIZON_DAYS = 7;
 
 const NOTIF_STYLE = {
   practice: { largeIcon: 'notif_sprig_thinking', iconColor: '#22A447', summaryText: '⚡ Quick workout' },
-  habit: { largeIcon: 'notif_sprig_reminder', iconColor: '#22A447', summaryText: '🌱 Sprig check-in' },
+  habit: { largeIcon: 'notif_sprig_checkin', iconColor: '#22A447', summaryText: '🌱 Sprig check-in' },
   fresh: { largeIcon: 'notif_sprig_celebrate', iconColor: '#22A447', summaryText: '✨ Fresh round' },
-  streak: { largeIcon: 'notif_sprig_reminder', iconColor: '#FF9600', summaryText: '🔥 Streak alert' },
+  streak: { largeIcon: 'notif_sprig_reminder', iconColor: '#FF9600', summaryText: '🔥 Streak at risk' },
   finalCall: { largeIcon: 'notif_sprig_reminder', iconColor: '#EF4444', summaryText: '🚨 Midnight countdown' }
 };
 
@@ -80,6 +80,8 @@ const MAX_SMART_MINUTES = 21 * 60 + 30;
 const MIN_STREAK_MINUTES = 20 * 60 + 30;
 const MAX_STREAK_MINUTES = 22 * 60;
 const FINAL_STREAK_RESCUE_MINUTES = 23 * 60 + 15;
+const LAST_STREAK_RESCUE_MINUTES = 23 * 60 + 30;
+const STREAK_REMINDER_OPENED = 'keepvocab-streak-reminder-opened';
 const STREAK_MILESTONES = new Set([3, 7, 14, 21, 30, 50, 75, 100, 365]);
 
 function formatMinutesAsTime(totalMinutes) {
@@ -410,14 +412,13 @@ export function buildStreakMaintenancePlan({
   reviewsToday = 0,
   dailyGoal = 20,
   streak = 0,
-  dueCount = 0,
+  bankedFreezes = 0,
   now = new Date()
 } = {}) {
   const activeStreak = Math.max(0, Number(streak || 0));
   const completed = Math.max(0, Number(reviewsToday || 0));
   const goal = Math.max(1, Math.round(Number(dailyGoal) || 20));
   const goalReached = completed >= goal;
-  const due = Math.max(0, Number(dueCount || 0));
   if (!enabled || !activeStreak) return null;
 
   const baseTime = getStreakReminderTime(primaryTime);
@@ -443,11 +444,10 @@ export function buildStreakMaintenancePlan({
     }
     if (!nextAt) {
       const nowMinutes = now.getHours() * 60 + now.getMinutes();
-      if (nowMinutes + 15 > FINAL_STREAK_RESCUE_MINUTES) return null;
-      const rescueMinutes = Math.min(
-        FINAL_STREAK_RESCUE_MINUTES,
-        Math.max(MAX_STREAK_MINUTES, Math.ceil((nowMinutes + 15) / 15) * 15)
-      );
+      if (nowMinutes >= LAST_STREAK_RESCUE_MINUTES) return null;
+      const rescueMinutes = nowMinutes >= FINAL_STREAK_RESCUE_MINUTES
+        ? nowMinutes + 1
+        : Math.min(FINAL_STREAK_RESCUE_MINUTES, Math.max(MAX_STREAK_MINUTES, Math.ceil((nowMinutes + 15) / 15) * 15));
       time = formatMinutesAsTime(rescueMinutes);
       const [hour, minute] = time.split(':').map(Number);
       nextAt = new Date(now);
@@ -457,25 +457,15 @@ export function buildStreakMaintenancePlan({
     }
   }
 
-  const nextMilestone = activeStreak % 7 === 6
-    ? 'One session unlocks your next weekly milestone!'
-    : STREAK_MILESTONES.has(activeStreak + 1)
-      ? `One quick session unlocks your ${activeStreak + 1}-day milestone!`
-      : due > 0
-        ? `${due} practice exercise${due === 1 ? ' is' : 's are'} queued up right now.`
-        : 'Two minutes is all it takes to save the flame.';
   const remaining = goalReached ? goal : goal - completed;
-  const streakHooks = [
-    `🔥 Don’t lose your ${activeStreak}-day streak!`,
-    `🔥 Your ${activeStreak}-day streak is getting nervous`,
-    `⏳ Protect your ${activeStreak}-day streak tonight`
-  ];
+  const exercises = `${remaining} ${completed > 0 && !goalReached ? 'more ' : ''}exercise${remaining === 1 ? '' : 's'}`;
   const title = finalCall
     ? `🚨 Final call: protect your ${activeStreak}-day streak!`
-    : pickVariant(streakHooks, nextAt);
-  const body = finalCall
-    ? `Midnight is close! Sprig is watching the clock — finish ${remaining} ${completed > 0 && !goalReached ? 'more ' : ''}exercise${remaining === 1 ? '' : 's'} before midnight to keep the flame alive. ${nextMilestone}`
-    : `Tick-tock! Finish ${remaining} ${completed > 0 && !goalReached ? 'more ' : ''}exercise${remaining === 1 ? '' : 's'} before midnight to keep your flame burning. ${nextMilestone}`;
+    : `🔥 Sprig says: save your ${activeStreak}-day streak!`;
+  const intro = finalCall ? 'Midnight is close. Sprig means business!' : 'Sprig is giving you the look.';
+  const detail = bankedFreezes > 0 ? 'Finish your goal to keep your Streak Freeze banked.'
+    : STREAK_MILESTONES.has(activeStreak + 1) ? `Your ${activeStreak + 1}-day milestone is within reach.` : '';
+  const body = `${intro} Finish ${exercises} before midnight.${detail ? ` ${detail}` : ''}`;
 
   return {
     time,
@@ -567,7 +557,7 @@ export function buildReminderSchedule(options = {}) {
     reviewsToday: options.reviewsToday,
     dailyGoal: options.dailyGoal,
     streak: options.streak,
-    dueCount: effectiveDueCount,
+    bankedFreezes: options.bankedFreezes,
     now
   });
   if (streakPlan) streakPlan.route = options.practiceRoute || 'review';
@@ -621,6 +611,7 @@ export function reminderNotifications(plan, streakPlan = plan?.streakPlan ?? nul
   });
   if (streakPlan) {
     const visual = streakPlan.visual || NOTIF_STYLE.streak;
+    const at = streakPlan.nextAt || getNextReminderAt(streakPlan.time);
     primary.push({
       id: STREAK_REMINDER_ID,
       title: streakPlan.title,
@@ -631,9 +622,9 @@ export function reminderNotifications(plan, streakPlan = plan?.streakPlan ?? nul
       iconColor: visual.iconColor,
       actionTypeId: REMINDER_ACTION_TYPE_ID,
       channelId: REMINDER_CHANNEL_ID,
-      schedule: { at: streakPlan.nextAt || getNextReminderAt(streakPlan.time), allowWhileIdle: true },
+      schedule: { at, allowWhileIdle: true },
       autoCancel: true,
-      extra: { route: streakPlan.route, reason: streakPlan.reason }
+      extra: { route: streakPlan.route, reason: streakPlan.reason, dueDate: localDateKey(at) }
     });
   }
   return primary;
@@ -671,20 +662,39 @@ async function scheduleNative(plugin, plan, streakPlan, practiceReadyPlan, reque
   const notifications = reminderNotifications(plan, streakPlan, practiceReadyPlan).map(item => ({
     ...item, isExactNotification: readiness.exactAlarm === 'granted'
   }));
-  await plugin.cancel({ notifications: reminderIds() });
-  await plugin.removeDeliveredNotifications?.({ notifications: reminderIds() });
-  const scheduled = await plugin.schedule({ notifications });
+  const streak = notifications.find(item => item.id === STREAK_REMINDER_ID);
+  const now = new Date();
+  const previous = streak && plugin.getPending
+    ? (await plugin.getPending()).notifications.find(item => item.id === STREAK_REMINDER_ID)
+    : null;
+  const previousAt = previous?.schedule?.at ? new Date(previous.schedule.at) : null;
+  const nextStreakAt = streak?.schedule.at;
+  const existingDateMatches = previousAt && Number.isFinite(previousAt.getTime())
+    && localDateKey(previousAt) === localDateKey(nextStreakAt);
+  const openedToday = nextStreakAt && localDateKey(nextStreakAt) === localDateKey(now)
+    && readOpenedStreakReminder() === localDateKey(now);
+  // The plugin retains the record of a fired reminder until it is dismissed.
+  // Keep a due or fired alert in place, so a routine refresh cannot delay or repeat it.
+  const keepExistingStreak = openedToday || (existingDateMatches && previousAt <= now);
+  if (existingDateMatches && previousAt > now && previousAt < nextStreakAt) {
+    streak.schedule.at = previousAt;
+  }
+  const replaced = reminderIds().filter(item => !keepExistingStreak || item.id !== STREAK_REMINDER_ID);
+  const queued = notifications.filter(item => !keepExistingStreak || item.id !== STREAK_REMINDER_ID);
+  await plugin.cancel({ notifications: replaced });
+  await plugin.removeDeliveredNotifications?.({ notifications: replaced });
+  const scheduled = await plugin.schedule({ notifications: queued });
   if (plugin.getPending) {
     const pending = await plugin.getPending();
     const ids = new Set(pending.notifications.map(item => item.id));
-    if (notifications.some(item => !ids.has(item.id))) throw new Error('Android did not save every reminder. Try saving your routine again.');
+    if (queued.some(item => !ids.has(item.id))) throw new Error('Android did not save every reminder. Try saving your routine again.');
   }
   return {
     status: 'scheduled',
     platform: 'native',
     exactAlarm: scheduled?.warning ? 'denied' : readiness.exactAlarm,
     nextAt: plan.nextAt || getNextReminderAt(plan.time),
-    streakNextAt: streakPlan?.nextAt || null,
+    streakNextAt: keepExistingStreak ? null : streak?.schedule.at || null,
     practiceReadyNextAt: practiceReadyPlan?.nextAt || null
   };
 }
@@ -740,9 +750,9 @@ export async function sendTestReminder({ delaySeconds = 0 } = {}) {
     const delayed = delaySeconds > 0;
     const testBody = delayed
       ? 'Sprig made it through in the background! Tap to jump straight into a 2-minute workout.'
-      : 'Notifications are live! Expect playful Sprig nudges and streak saves right when they matter.';
+      : 'Sprig is giving you the look. When your streak is at risk, this alert will tell you how many exercises are left before midnight.';
     const scheduled = await plugin.schedule({ notifications: [{ id: TEST_REMINDER_ID, channelId: REMINDER_CHANNEL_ID,
-      title: delayed ? '🌱 Sprig’s background reminder arrived!' : '🔥 Sprig is ready to keep your streak alive!',
+      title: delayed ? '🌱 Sprig’s background reminder arrived!' : '🔥 Test alert from Sprig',
       body: testBody,
       largeBody: testBody,
       summaryText: delayed ? '⚡ Background check' : '🌱 KeepVocab alerts',
@@ -803,11 +813,21 @@ export async function scheduleDailyReminder({
   return { status: 'android-only', platform: 'web', nextAt: null, streakNextAt: null, practiceReadyNextAt: null };
 }
 
+function readOpenedStreakReminder() {
+  try { return globalThis.localStorage?.getItem(STREAK_REMINDER_OPENED); }
+  catch { return null; }
+}
+
 export async function setupReminderNavigation(target = globalThis) {
   const plugin = getNativeNotifications(target);
   if (!plugin?.addListener) return false;
   await plugin.addListener('localNotificationActionPerformed', event => {
-    const route = event?.notification?.extra?.route;
+    const { id, extra } = event?.notification || {};
+    if (id === STREAK_REMINDER_ID) {
+      try { target.localStorage?.setItem(STREAK_REMINDER_OPENED, extra?.dueDate || localDateKey()); }
+      catch { /* Storage can be disabled independently of notification delivery. */ }
+    }
+    const route = extra?.route;
     if (!['dashboard', 'learn', 'daily', 'weak', 'review', 'library', 'stats', 'spelling', 'choose', 'visual', 'match', 'speaking'].includes(route)) return;
     if (target.location) target.location.hash = route;
     target.focus?.();

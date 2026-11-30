@@ -1,4 +1,4 @@
-import { renderPracticeFrame, comboShellClasses, renderComboBadge } from './PracticeElements.js?v=18915';
+import { renderPracticeFrame, renderPracticeProgress, comboShellClasses, renderComboBadge } from './PracticeElements.js?v=18915';
 import { definitionForLearning, exampleForLearning } from '../services/learningDefinitions.js?v=18908';
 import { isUkrainianTranslationEnabled } from '../services/translationSettings.js?v=18908';
 import { driveSync } from '../services/driveSync.js?v=18908';
@@ -59,7 +59,8 @@ export function renderFlashcardsMode(container, onNavigate) {
     const showImageOnPrompt = Boolean(imageUrl && earlyStage);
     const reviewResult = { exerciseType: 'flashcards', recallType: 'free-recall', producedUnaided: !showImageOnPrompt, hintsUsed: showImageOnPrompt ? 1 : 0 };
     const previews = getRatingPreviews(word, new Date(), { settings: driveSync.getSettings(), result: reviewResult });
-    renderPracticeFrame(container, `<section class="flashcard-mode${comboShellClasses(combo)}" aria-labelledby="flashcard-word"><header class="exercise-topbar"><button class="status-pill offline" id="flashcard-exit"><i class="fa-solid fa-arrow-left"></i> Exit</button><div class="exercise-progress"><span>${currentIndex + 1} of ${words.length}</span><i><b style="width:${Math.round((currentIndex + 1) / words.length * 100)}%"></b></i></div><button class="audio-btn-circle" id="flashcard-speak" aria-label="Hear ${escapeHtml(word.word)}"><i class="fa-solid fa-volume-high"></i></button></header>
+    renderPracticeFrame(container, `<section class="flashcard-mode${comboShellClasses(combo)}" aria-labelledby="flashcard-word"><header class="exercise-topbar"><button class="status-pill offline practice-exit" id="flashcard-exit" aria-label="Exit flashcards"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i><span class="practice-exit-label">Exit</span></button><span class="exercise-progress">${currentIndex + 1} of ${words.length}</span><button class="audio-btn-circle" id="flashcard-speak" aria-label="Hear ${escapeHtml(word.word)}"><i class="fa-solid fa-volume-high"></i></button></header>
+      ${renderPracticeProgress({ completed: ratedIds.size, total: words.length, label: 'Cards reviewed' })}
       ${renderComboBadge(combo)}
       <button class="smart-flashcard ${revealed ? 'revealed' : ''}" id="flashcard-reveal" aria-expanded="${revealed}">
         <div class="smart-flashcard-prompt" aria-hidden="${revealed}">${showImageOnPrompt ? `<img src="${escapeHtml(imageUrl)}" alt="Visual cue for ${escapeHtml(word.word)}">` : ''}<span class="eyebrow">${showImageOnPrompt ? 'Image-supported review' : 'Recall the meaning'}</span><h1 id="flashcard-word">${escapeHtml(word.word)}</h1><p>${escapeHtml(word.phonetic || '')}</p><small><i class="fa-solid fa-hand-pointer"></i> Tap or press Space to reveal</small></div>
