@@ -15,7 +15,7 @@ import { evaluateChoiceAnswer, evaluateRecallAnswer } from '../services/exercise
 import { evaluateUseItSentence } from '../services/useItEvaluation.js?v=18908';
 import { getGeminiSettings } from '../services/geminiSettings.js?v=18908';
 import { buildSentencePuzzle, evaluateSentenceAssembly, generateSentenceBuilderSet } from '../services/sentenceBuilder.js';
-import { mountUseItExercise } from './UseItExercise.js?v=18908';
+import { mountUseItExercise } from './UseItExercise.js?v=18918';
 import { renderPracticeFrame, renderPracticeHeader, renderPracticeProgress, renderChoiceGrid, updatePracticeProgress, renderPracticeBurst, focusPracticeInput, practiceProgress, answerEncouragement, formatMemoryBoost, renderPracticeMascot, renderVoiceWave, bindTalkingMascot, renderComboBadge, comboShellClasses } from './PracticeElements.js?v=18915';
 import { showComboCelebration } from './ComboCelebration.js?v=18917';
 import { navigateTo as go } from '../utils/navigation.js';
@@ -89,7 +89,15 @@ function renderScheduledRestState(container, onNavigate, notebookLabel, result =
     () => renderScheduledRestState(container, onNavigate, notebookLabel, result));
 }
 
+let useItController = null;
+
+export function teardownDailySessionMode() {
+  useItController?.destroy();
+  useItController = null;
+}
+
 export function renderDailySessionMode(container, onNavigate, options = {}) {
+  teardownDailySessionMode();
   const words = options.kind === 'weak' ? getActivePracticeWords(driveSync) : getScheduledPracticeWords(driveSync);
   const practiceNotebookLabel = driveSync.getActiveNotebook();
   const settings = options.kind === 'weak' ? driveSync.getSettings() : ensureDailyStudyPlan(driveSync);
@@ -119,7 +127,6 @@ export function renderDailySessionMode(container, onNavigate, options = {}) {
   let learnerResponse = '';
   let confusedWithWordId = '';
   let useItResult = null;
-  let useItController = null;
   let sentencePuzzle = null;
   let sentencePuzzleKey = '';
   let sentenceChosenIds = [];
@@ -238,8 +245,7 @@ export function renderDailySessionMode(container, onNavigate, options = {}) {
   }
 
   function render(focusInput = false) {
-    useItController?.destroy();
-    useItController = null;
+    teardownDailySessionMode();
     if (index >= queue.length) return complete();
     const exercise = queue[index];
     const word = currentWord();

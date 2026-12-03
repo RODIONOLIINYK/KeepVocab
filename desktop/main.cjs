@@ -32,6 +32,7 @@ let quickAddWindow;
 let menuBarTray;
 let isQuitting = false;
 let microphoneAccessPromise = null;
+const backgroundDrivePopups = new WeakMap();
 
 function isAppUrl(rawUrl) {
   try {
@@ -48,6 +49,10 @@ function isAllowedPopup(rawUrl) {
   } catch {
     return false;
   }
+}
+
+function isBackgroundDrivePopup(url) {
+  return isAllowedPopup(url) && new URL(url).searchParams.get('prompt') === 'none';
 }
 
 function contentTypeFor(filePath) {
@@ -154,6 +159,11 @@ function requestMicrophoneAccess() {
 
 function configureDesktopBridge() {
   ipcMain.handle('keepvocab:request-microphone-access', () => requestMicrophoneAccess());
+  ipcMain.handle('keepvocab:prepare-drive-consent', event => {
+    if (!isAppUrl(event.senderFrame?.url || '')) throw new Error('Drive consent is only available inside KeepVocab.');
+    const renewal = backgroundDrivePopups.get(event.sender);
+    if (renewal) renewal.allowConsent = true;
+  });
   ipcMain.handle('keepvocab:model-storage', (event, args) => {
     if (!isAppUrl(event.senderFrame?.url || '')) throw new Error('Model storage is only available inside KeepVocab.');
     return modelStorageOperation(modelStorageRoot(app), args);
@@ -161,12 +171,15 @@ function configureDesktopBridge() {
 }
 
 function configureNavigation(window) {
-  window.webContents.setWindowOpenHandler(({ url }) => {
+  const opener = window.webContents;
+  opener.setWindowOpenHandler(({ url }) => {
     if (isAllowedPopup(url)) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
           autoHideMenuBar: true,
+          // Google calls focus() even for silent token renewal.
+          ...(isBackgroundDrivePopup(url) ? { show: false, focusable: false, skipTaskbar: true } : {}),
           webPreferences: {
             contextIsolation: true,
             nodeIntegration: false,
@@ -180,7 +193,29 @@ function configureNavigation(window) {
     return { action: 'deny' };
   });
 
-  window.webContents.on('will-navigate', (event, url) => {
+  opener.on('did-create-window', (popup, { url }) => {
+    if (!isBackgroundDrivePopup(url)) return;
+    backgroundDrivePopups.get(opener)?.popup.destroy();
+    const renewal = { popup, allowConsent: false };
+    backgroundDrivePopups.set(opener, renewal);
+    const timeout = setTimeout(() => popup.destroy(), 30_000);
+    const forgetRenewal = () => {
+      clearTimeout(timeout);
+      if (backgroundDrivePopups.get(opener) === renewal) backgroundDrivePopups.delete(opener);
+    };
+    popup.once('closed', forgetRenewal);
+    popup.webContents.on('did-start-navigation', ({ url: destination, isMainFrame }) => {
+      if (!renewal.allowConsent || !isMainFrame || !isAllowedPopup(destination)
+        || new URL(destination).searchParams.get('prompt') !== 'consent') return;
+      renewal.allowConsent = false;
+      forgetRenewal();
+      popup.setSkipTaskbar(false);
+      popup.setFocusable(true);
+      popup.show();
+    });
+  });
+
+  opener.on('will-navigate', (event, url) => {
     if (isAppUrl(url)) return;
     event.preventDefault();
     if (url.startsWith('https:')) void shell.openExternal(url);

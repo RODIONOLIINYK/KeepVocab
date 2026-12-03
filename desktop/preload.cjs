@@ -10,4 +10,5 @@ contextBridge.exposeInMainWorld('keepVocabDesktop', Object.freeze({
     return () => ipcRenderer.removeListener('keepvocab:update-progress', listener);
   },
   requestMicrophoneAccess: () => ipcRenderer.invoke('keepvocab:request-microphone-access'),
+  prepareDriveConsent: () => ipcRenderer.invoke('keepvocab:prepare-drive-consent'),
 }));

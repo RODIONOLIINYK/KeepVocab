@@ -2,17 +2,20 @@ import { driveSync } from '../services/driveSync.js?v=18908';
 import { recordExerciseResult } from '../services/exerciseResult.js?v=18908';
 import { getActivePracticeWords, ensureDailyStudyPlan, recordModeWordSelections, selectModeWords } from '../services/wordSelection.js?v=18908';
 import { playInteractionSound } from '../services/interactionSound.js?v=18908';
-import { mountUseItExercise } from './UseItExercise.js?v=18908';
+import { mountUseItExercise } from './UseItExercise.js?v=18918';
 import { renderPracticeFrame, renderPracticeHeader, updatePracticeProgress, comboShellClasses } from './PracticeElements.js?v=18915';
 import { showComboCelebration } from './ComboCelebration.js?v=18917';
-import { createSpeechRecordingSession } from '../services/speechInput.js?v=18908';
+import { createSpeechRecordingSession } from '../services/speechInput.js?v=18918';
 import { navigateTo as go } from '../utils/navigation.js';
 
 export { evaluateUseItFallback, evaluateUseItSentence } from '../services/useItEvaluation.js?v=18908';
 
 let activeSpeechSession = null;
+let exerciseController = null;
 
 export function teardownUseItMode() {
+  exerciseController?.destroy();
+  exerciseController = null;
   activeSpeechSession?.close();
   activeSpeechSession = null;
 }
@@ -35,14 +38,11 @@ export function renderUseItMode(container, onNavigate) {
   let score = 0;
   let combo = 0;
   let startedAt = performance.now();
-  let exerciseController = null;
-
   function render(focusInput = false) {
     exerciseController?.destroy();
     const word = words[index];
     renderPracticeFrame(container, `<section class="full-view-stack"><div class="spec-card use-it-shell${comboShellClasses(combo)}">${renderPracticeHeader({ exitId: 'useit-exit', label: 'Use It', current: index, total: words.length, score })}<div id="useit-exercise-root"></div></div></section>`, { key: `useit:${index}` });
     container.querySelector('#useit-exit').addEventListener('click', () => {
-      exerciseController?.destroy();
       teardownUseItMode();
       go('dashboard', onNavigate);
     });

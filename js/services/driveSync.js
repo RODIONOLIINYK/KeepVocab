@@ -579,9 +579,16 @@ export class DriveSyncService {
     }
     if (!globalThis.google?.accounts?.oauth2 && !(await this.waitForGoogleOAuthClient())) throw new Error('Google Identity Services did not load. Check your connection and try again.');
     const hint = this.getDriveStatus().email || '';
-    const tokenResponse = await this.requestGoogleToken(GOOGLE_WEB_CLIENT_ID, 'consent', hint);
     this.assertGoogleAuthGeneration(generation);
-    this.acceptGoogleToken(tokenResponse);
+    const consent = this.requestGoogleToken(GOOGLE_WEB_CLIENT_ID, 'consent', hint);
+    this.tokenRefreshPromise = consent;
+    try {
+      const tokenResponse = await consent;
+      this.assertGoogleAuthGeneration(generation);
+      this.acceptGoogleToken(tokenResponse);
+    } finally {
+      if (this.tokenRefreshPromise === consent) this.tokenRefreshPromise = null;
+    }
     return this.finishGoogleConnection(generation);
   }
 
@@ -603,7 +610,10 @@ export class DriveSyncService {
     }
   }
 
-  requestGoogleToken(clientId, prompt = '', hint = '') {
+  async requestGoogleToken(clientId, prompt = '', hint = '') {
+    const prepareDriveConsent = globalThis.keepVocabDesktop?.prepareDriveConsent;
+    // Google's client uses the same named popup for renewal and consent.
+    if (prompt === 'consent' && prepareDriveConsent) await prepareDriveConsent();
     return new Promise((resolve, reject) => {
       const cleanHint = String(hint || '').trim();
       const client = globalThis.google.accounts.oauth2.initTokenClient({

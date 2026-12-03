@@ -26,11 +26,11 @@ import { renderDashboardView, updateDashboardGoalNudge, updateDashboardStreakUI 
 import { showStreakCelebration } from './components/StreakCelebration.js?v=18917';
 import { dismissComboCelebration } from './components/ComboCelebration.js?v=18917';
 import { getStreakSummary } from './services/studyActivity.js';
-import { renderDailySessionMode } from './components/DailySessionMode.js?v=18915';
+import { renderDailySessionMode, teardownDailySessionMode } from './components/DailySessionMode.js?v=18918';
 import { renderFlashcardsMode } from './components/FlashcardsMode.js?v=18915';
 import { renderContextQuizMode } from './components/ContextQuizMode.js?v=18915';
 import { renderSentenceBuilderMode } from './components/SentenceBuilderMode.js?v=18915';
-import { renderUseItMode, teardownUseItMode } from './components/UseItMode.js?v=18915';
+import { renderUseItMode, teardownUseItMode } from './components/UseItMode.js?v=18918';
 import { renderSettingsView, requestImageModelDownload } from './components/SettingsView.js?v=18915';
 
 function repairContradictoryExamples() {
@@ -510,6 +510,7 @@ function navigateTo(viewName) {
   if (currentView === 'match' && viewName !== 'match') teardownMatchSprintMode();
   if (currentView === 'speaking' && viewName !== 'speaking') teardownSpeakingMode();
   if (currentView === 'useit' && viewName !== 'useit') teardownUseItMode();
+  if (currentView === 'review' && viewName !== 'review') teardownDailySessionMode();
   currentView = viewName;
   if (location.hash !== `#${viewName}`) history.pushState(null, '', `#${viewName}`);
   document.body.classList.toggle('speaking-view', viewName === 'speaking');
