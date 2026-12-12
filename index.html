@@ -4,89 +4,49 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>KeepVocab - Vocabulary Gym</title>
-
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icons/keepvocab-mark-v2-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/keepvocab-mark-v2-180.png">
   <meta name="theme-color" content="#ffffff">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-
-  <!-- Sprig is part of the first learning surface; preload the optimized states so route changes never flash empty artwork. -->
   <link rel="preload" as="image" type="image/webp" href="assets/keepvocab-sprig-thinking.webp" fetchpriority="high">
   <link rel="preload" as="image" type="image/webp" href="assets/keepvocab-sprout-mascot.webp">
   <link rel="preload" as="image" type="image/webp" href="assets/keepvocab-sprig-celebrate.webp">
   <link rel="preload" as="image" type="image/webp" href="assets/keepvocab-sprig-reminder.webp">
   <link rel="preload" as="image" type="image/webp" href="assets/keepvocab-sprig-talk-closed.webp">
   <link rel="preload" as="image" type="image/webp" href="assets/keepvocab-sprig-talk-open.webp">
-
-  <!-- Google Identity Services for user-approved Drive backup access -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-
-  <!-- FontAwesome Icons -->
   <link rel="stylesheet" href="css/icons.css?v=18908">
-
-  <!-- Specification Stylesheet -->
-  <link rel="stylesheet" href="css/styles.css?v=18908">
+  <link rel="stylesheet" href="css/styles.css?v=18919">
   <link rel="stylesheet" href="css/polish.css?v=18917">
-  <link rel="stylesheet" href="css/mobile.css?v=18915">
-  <link rel="stylesheet" href="css/motion.css">
-  <link rel="stylesheet" href="css/practice.css">
 </head>
 <body>
-
-  <!-- Header Navigation (72px Height) -->
   <header class="header-nav">
     <a href="#dashboard" class="nav-brand">
-      <div class="brand-icon-box">
-        <img src="icons/keepvocab-mark-v2-192.png" alt="" aria-hidden="true">
-      </div>
+      <div class="brand-icon-box"><img src="icons/keepvocab-mark-v2-192.png" alt="" aria-hidden="true"></div>
       <span class="brand-name-text">KeepVocab</span>
     </a>
 
     <nav class="nav-links" aria-label="Primary navigation">
-      <a href="#dashboard" class="nav-link-item active" data-view="dashboard" aria-current="page">
-        <i class="fa-solid fa-house"></i> Today
-      </a>
-      <a href="#review" class="nav-link-item" data-view="review">
-        <i class="fa-solid fa-dumbbell"></i> Practice
-      </a>
-      <a href="#speaking" class="nav-link-item" data-view="speaking">
-        <i class="fa-solid fa-microphone-lines"></i> Speak
-      </a>
-      <a href="#library" class="nav-link-item" data-view="library">
-        <i class="fa-solid fa-book-open"></i> Library
-      </a>
-      <a href="#stats" class="nav-link-item" data-view="stats">
-        <i class="fa-solid fa-chart-column"></i> Progress
-      </a>
+      <a href="#dashboard" class="nav-link-item active" data-view="dashboard" aria-current="page"><i class="fa-solid fa-house"></i> Today</a>
+      <a href="#review" class="nav-link-item" data-view="review"><i class="fa-solid fa-dumbbell"></i> Practice</a>
+      <a href="#speaking" class="nav-link-item" data-view="speaking"><i class="fa-solid fa-microphone-lines"></i> Speak</a>
+      <a href="#library" class="nav-link-item" data-view="library"><i class="fa-solid fa-book-open"></i> Library</a>
+      <a href="#stats" class="nav-link-item" data-view="stats"><i class="fa-solid fa-chart-column"></i> Progress</a>
     </nav>
 
     <div class="nav-user-area">
-      <button class="btn-green-solid" id="btn-header-quick-add" aria-label="Add a word">
-        <i class="fa-solid fa-plus" aria-hidden="true"></i><span>Add Word</span>
-      </button>
-
-      <div class="badge-pill badge-streak">
-        <i class="fa-solid fa-fire"></i>
-        <span id="hdr-streak-count">0</span><span class="badge-detail"> day streak</span><span class="badge-compact" aria-hidden="true">d</span>
-      </div>
-      <div class="badge-pill badge-goal">
-        <i class="fa-solid fa-bullseye"></i>
-        <span class="badge-detail">Daily goal</span><strong id="hdr-goal-count">0 / 20</strong>
-      </div>
+      <button class="btn-green-solid" id="btn-header-quick-add" aria-label="Add a word"><i class="fa-solid fa-plus" aria-hidden="true"></i><span>Add Word</span></button>
+      <div class="badge-pill badge-streak"><i class="fa-solid fa-fire"></i><span id="hdr-streak-count">0</span><span class="badge-detail"> day streak</span><span class="badge-compact" aria-hidden="true">d</span></div>
+      <div class="badge-pill badge-goal"><i class="fa-solid fa-bullseye"></i><span class="badge-detail">Daily goal</span><strong id="hdr-goal-count">0 / 20</strong></div>
     </div>
   </header>
 
-  <!-- App Container -->
   <div class="app-container">
-
-    <!-- Google Drive backup status -->
     <div class="keep-banner disconnected" id="keep-banner-card" hidden>
       <div class="banner-info">
-        <div class="banner-icon" id="banner-icon-el">
-          <i class="fa-solid fa-cloud-arrow-up"></i>
-        </div>
+        <div class="banner-icon" id="banner-icon-el"><i class="fa-solid fa-cloud-arrow-up"></i></div>
         <div>
           <div class="banner-text-title" id="banner-text-title">Google Drive backup is off</div>
           <div class="banner-text-sub" id="banner-text-sub">Connect Drive to back up monthly vocabulary files and restore them after reinstalling.</div>
@@ -95,55 +55,18 @@
 
       <div class="banner-actions">
         <div class="banner-status-pills">
-          <span class="status-pill connected" id="pill-connected" style="display: none;">
-            <i class="fa-solid fa-circle-check"></i> Connected
-          </span>
-          <span class="status-pill syncing" id="pill-syncing" style="display: none;">
-            <i class="fa-solid fa-rotate"></i> Syncing
-          </span>
-          <span class="status-pill attention" id="pill-attention" style="display: none;">
-            <i class="fa-solid fa-triangle-exclamation"></i> Needs Attention
-          </span>
-          <span class="status-pill offline" id="pill-offline">
-            <i class="fa-solid fa-cloud"></i> Disconnected
-          </span>
+          <span class="status-pill connected" id="pill-connected" style="display: none;"><i class="fa-solid fa-circle-check"></i> Connected</span>
+          <span class="status-pill syncing" id="pill-syncing" style="display: none;"><i class="fa-solid fa-rotate"></i> Syncing</span>
+          <span class="status-pill attention" id="pill-attention" style="display: none;"><i class="fa-solid fa-triangle-exclamation"></i> Needs Attention</span>
+          <span class="status-pill offline" id="pill-offline"><i class="fa-solid fa-cloud"></i> Disconnected</span>
         </div>
-
-        <button class="btn-connect-auth" id="btn-open-drive-auth">
-          <i class="fa-brands fa-google-drive"></i> Connect Drive
-        </button>
-      </div>
-    </div>
-
-    <!-- Section Header & Active Month Dropdown -->
-    <div class="section-header">
-      <div class="section-title-group">
-        <i class="fa-solid fa-dumbbell section-icon"></i>
-        <div>
-          <h1 class="section-title">Vocabulary Gym</h1>
-          <div class="section-sub">Train today. Remember forever.</div>
-        </div>
-      </div>
-
-      <div style="position: relative;">
-        <button class="month-dropdown-btn" id="month-dropdown-btn">
-          <span>Active Month</span>
-          <strong id="active-month-label">July 2026</strong>
-          <i class="fa-solid fa-chevron-down" style="font-size: 0.8rem; color: var(--text-muted);"></i>
-        </button>
-
-        <div class="month-menu" id="month-menu">
-          <div class="month-option" data-month="July 2026">July 2026 Vocabulary</div>
-          <div class="month-option" data-month="August 2026">August 2026 Vocabulary</div>
-          <div class="month-option" data-month="September 2026">September 2026 Vocabulary</div>
-        </div>
+        <button class="btn-connect-auth" id="btn-open-drive-auth"><i class="fa-brands fa-google-drive"></i> Connect Drive</button>
       </div>
     </div>
 
     <main class="dashboard-12col-grid" id="view-container" aria-live="polite"></main>
   </div>
 
-  <!-- Google Drive authorization -->
   <div class="modal-backdrop" id="engagement-settings-modal">
     <div class="modal-box engagement-modal-box" role="dialog" aria-modal="true" aria-labelledby="routine-title">
       <div class="engagement-modal-heading">
@@ -156,34 +79,34 @@
       </div>
 
       <div class="engagement-setting-list">
-        <label class="engagement-time-row" for="routine-daily-goal"><span>Daily exercise goal <small>Finish this each day to keep your streak alive.</small></span><input type="number" id="routine-daily-goal" min="1" max="200" step="1" value="20" required></label>
+        <label class="engagement-time-row" for="routine-daily-goal"><span>Daily exercise goal <small>Three exercises keep your streak. A smaller goal counts too.</small></span><input type="number" id="routine-daily-goal" min="1" max="200" step="1" value="20" required></label>
         <div id="android-reminder-settings" class="engagement-setting-list" hidden>
-        <label class="engagement-setting-row" for="reminder-enabled">
-          <span class="setting-icon bell"><i class="fa-solid fa-bell"></i></span>
-          <span><strong>Daily reminder</strong><small>A gentle daily nudge from the installed Android app.</small></span>
-          <input type="checkbox" id="reminder-enabled" class="setting-toggle">
-        </label>
-        <label class="engagement-setting-row" for="smart-reminder-enabled">
-          <span class="setting-icon bell"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
-          <span><strong>Smart timing</strong><small>Learn when you usually study and adapt each reminder to what is due.</small></span>
-          <input type="checkbox" id="smart-reminder-enabled" class="setting-toggle" checked>
-        </label>
-        <label class="engagement-setting-row" for="streak-reminder-enabled">
-          <span class="setting-icon streak"><i class="fa-solid fa-fire"></i></span>
-          <span><strong>Streak protection</strong><small>One evening rescue if your streak is at risk. Finish your daily goal before midnight to keep it alive.</small></span>
-          <input type="checkbox" id="streak-reminder-enabled" class="setting-toggle" checked>
-        </label>
-        <label class="engagement-time-row" for="reminder-time">
-          <span>Preferred reminder time</span>
-          <input type="time" id="reminder-time" value="19:00">
-        </label>
-        <p id="reminder-delivery-status" class="reminder-helper" role="status" aria-live="polite"></p>
-        <div class="inline-actions">
-          <button type="button" class="status-pill offline" id="btn-test-reminder">Test streak alert</button>
-          <button type="button" class="status-pill offline" id="btn-test-background-reminder">Test with app closed</button>
-          <button type="button" class="status-pill offline" id="btn-reminder-system-settings">Android settings</button>
-          <button type="button" class="status-pill offline" id="btn-reminder-exact-settings">Allow precise timing</button>
-        </div>
+          <label class="engagement-setting-row" for="reminder-enabled">
+            <span class="setting-icon bell"><i class="fa-solid fa-bell"></i></span>
+            <span><strong>Daily reminder</strong><small>A gentle daily nudge from the installed Android app.</small></span>
+            <input type="checkbox" id="reminder-enabled" class="setting-toggle">
+          </label>
+          <label class="engagement-setting-row" for="smart-reminder-enabled">
+            <span class="setting-icon bell"><i class="fa-solid fa-wand-magic-sparkles"></i></span>
+            <span><strong>Smart timing</strong><small>Learn when you usually study and adapt each reminder to what is due.</small></span>
+            <input type="checkbox" id="smart-reminder-enabled" class="setting-toggle" checked>
+          </label>
+          <label class="engagement-setting-row" for="streak-reminder-enabled">
+            <span class="setting-icon streak"><i class="fa-solid fa-fire"></i></span>
+            <span><strong>Streak protection</strong><small>One evening reminder if you still need practice before midnight.</small></span>
+            <input type="checkbox" id="streak-reminder-enabled" class="setting-toggle" checked>
+          </label>
+          <label class="engagement-time-row" for="reminder-time">
+            <span>Preferred reminder time</span>
+            <input type="time" id="reminder-time" value="19:00">
+          </label>
+          <p id="reminder-delivery-status" class="reminder-helper" role="status" aria-live="polite"></p>
+          <div class="inline-actions">
+            <button type="button" class="status-pill offline" id="btn-test-reminder">Test streak alert</button>
+            <button type="button" class="status-pill offline" id="btn-test-background-reminder">Test with app closed</button>
+            <button type="button" class="status-pill offline" id="btn-reminder-system-settings">Android settings</button>
+            <button type="button" class="status-pill offline" id="btn-reminder-exact-settings">Allow precise timing</button>
+          </div>
         </div>
         <label class="engagement-time-row" for="routine-session-size">
           <span>Words per practice session</span>
@@ -206,50 +129,39 @@
     </div>
   </div>
 
-  <!-- Google Drive monthly backup modal -->
   <div class="modal-backdrop" id="drive-auth-modal">
     <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="drive-auth-title">
-      <div style="text-align: center; margin-bottom: 20px;">
-        <div style="width: 56px; height: 56px; border-radius: 14px; background: var(--primary-green-light); color: var(--primary-green-hover); display: flex; align-items: center; justify-content: center; font-size: 2rem; margin: 0 auto 10px;">
-          <i class="fa-brands fa-google-drive"></i>
-        </div>
-        <h2 id="drive-auth-title" style="font-family: 'Outfit', sans-serif; font-size: 1.5rem; font-weight: 800;">Automatic Google Drive backup</h2>
-        <p style="color: var(--text-muted); font-size: 0.88rem; margin-top: 4px;">
-          Reinstall safely: reconnect the same Google account and the app restores every monthly vocabulary archive.
-        </p>
+      <div class="drive-modal-head">
+        <div class="drive-modal-badge"><i class="fa-brands fa-google-drive"></i></div>
+        <h2 id="drive-auth-title">Automatic Google Drive backup</h2>
+        <p>Reinstall safely: reconnect the same Google account and the app restores every monthly vocabulary archive.</p>
       </div>
 
-      <div style="display: flex; flex-direction: column; gap: 14px;">
-        <div style="padding: 14px; background: var(--bg-subtle); border: 1px solid var(--border-card); border-radius: 12px;">
-          <strong style="font-size: 0.9rem;">Dedicated backup folder</strong>
-          <p style="font-size: 0.8rem; color: var(--text-muted); margin: 4px 0 0;">The app creates <strong>KeepVocab Dictionary Backup</strong> in My Drive. It stores one JSON file per adding month, such as <strong>Dictionary July 2026.json</strong>, plus one settings file. Unrelated Drive files are never read.</p>
+      <div class="drive-modal-body">
+        <div class="drive-modal-card">
+          <strong>Dedicated backup folder</strong>
+          <p>The app creates <strong>KeepVocab Dictionary Backup</strong> in My Drive. It stores one JSON file per adding month, such as <strong>Dictionary July 2026.json</strong>, plus one settings file. Unrelated Drive files are never read.</p>
         </div>
 
-        <div style="padding: 14px; background: var(--bg-subtle); border: 1px solid var(--border-card); border-radius: 12px;">
-          <strong style="font-size: 0.9rem;">Google Drive connection</strong>
-          <p style="font-size: 0.8rem; color: var(--text-muted); margin: 4px 0 10px;">Access is limited to files this app creates. On this device, the short-lived Drive session is saved locally so reloads stay connected. Disconnecting removes it.</p>
-          <button class="btn-green-solid" id="btn-modal-oauth" style="width: 100%; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 12px; margin-top: 10px;">
-            <i class="fa-brands fa-google-drive"></i> Connect and synchronize
-          </button>
-          <div id="drive-connected-actions" hidden style="display: flex; gap: 8px; margin-top: 8px;">
-            <button class="status-pill connected" id="btn-sync-drive-now" style="justify-content: center; flex: 1;">
-              <i class="fa-solid fa-rotate"></i> Sync now
-            </button>
-            <button class="status-pill offline" id="btn-disconnect-drive" style="justify-content: center; flex: 1;">
-              <i class="fa-solid fa-link-slash"></i> Disconnect
-            </button>
+        <div class="drive-modal-card">
+          <strong>Google Drive connection</strong>
+          <p>Access is limited to files this app creates. On this device, the short-lived Drive session is saved locally so reloads stay connected. Disconnecting removes it.</p>
+          <button class="btn-green-solid drive-oauth-btn" id="btn-modal-oauth"><i class="fa-brands fa-google-drive"></i> Connect and synchronize</button>
+          <div id="drive-connected-actions" class="drive-connected-actions" hidden>
+            <button class="status-pill connected" id="btn-sync-drive-now"><i class="fa-solid fa-rotate"></i> Sync now</button>
+            <button class="status-pill offline" id="btn-disconnect-drive"><i class="fa-solid fa-link-slash"></i> Disconnect</button>
           </div>
         </div>
 
-        <p id="drive-auth-status" role="status" aria-live="polite" style="font-size: 0.8rem; color: var(--text-muted); margin: 0;"></p>
+        <p id="drive-auth-status" class="drive-auth-status" role="status" aria-live="polite"></p>
       </div>
 
-      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+      <div class="drive-modal-footer">
         <button class="status-pill offline" id="btn-close-modal">Cancel</button>
       </div>
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=18918"></script>
+  <script type="module" src="js/app.js?v=18919"></script>
 </body>
 </html>

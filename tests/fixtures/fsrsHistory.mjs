@@ -1,6 +1,5 @@
 import { FSRSAlgorithm, createEmptyCard } from '../../js/vendor/fsrs.js';
-import { FSRS_DEFAULT_WEIGHTS, serializeFsrsCard } from '../../js/services/fsrsConfig.js';
-import { memoryContextFeatures } from '../../js/services/memoryFeatures.js';
+import { FSRS_DEFAULT_WEIGHTS, memoryContextFeatures, serializeFsrsCard } from '../../js/services/srsEngine.js';
 export function syntheticMemoryHistory({ words = 60, rounds = 22, seed = 91823 } = {}) {
   let randomState = seed;
   const random = () => { randomState = Math.imul(1664525, randomState) + 1013904223 | 0; return (randomState >>> 0) / 4294967296; };

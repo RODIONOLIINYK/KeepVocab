@@ -1,301 +1,177 @@
 import { updateAnimatedLayout } from '../utils/animatedLayout.js';
-import { createImageScoringSession } from '../services/imageScoringSession.js';
-import { canAutoSelectImage, imageChoiceLabels } from '../services/imageChoicePolicy.js';
-import { IMAGE_REVIEW_BATCH_SIZE } from '../services/imageSearchPlan.js';
+import { createImageScoringSession } from '../services/imagePixels.js';
+import { canAutoSelectImage, imageChoiceLabels, IMAGE_REVIEW_BATCH_SIZE } from '../services/imagePolicy.js';
 import { recordImagePreference } from '../services/imageLearning.js?v=18908';
 import { escapeHtml } from '../utils/html.js?v=18908';
 import { findRelevantImages, imageSelectionPatch, imageIdentityKeys } from '../services/imageSearch.js?v=18908';
 import { safeImageUrl as safeImage, safeImageSourceUrl as safeLink, savedWordImage as currentImage } from '../utils/imageUrls.js';
 
 let reviewId = 0;
-const clone = value => typeof structuredClone === 'function' ? structuredClone(value) : JSON.parse(JSON.stringify(value));
+const clone = v => typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v));
+const ids = img => imageIdentityKeys({ url: safeImage(img?.url), sourceUrl: safeLink(img?.sourceUrl) });
+const isPending = img => img?.ml?.screening === 'pending';
 
 export function renderImageUncertaintyBadge(image) {
   if (!image?.ml?.uncertain && !image?.ml?.belowThreshold) return '';
-  const message = image.ml.screening === 'not-scored' ? 'Not checked — image matching could not finish. Check that this image fits the meaning.'
-    : 'Uncertain match — check that this image fits the meaning.';
-  return `<span class="image-match-warning" role="img" aria-label="${message}" title="${message}"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></span>`;
+  const msg = image.ml.screening === 'not-scored' ? 'Not checked — image matching could not finish. Check that this image fits the meaning.' : 'Uncertain match — check that this image fits the meaning.';
+  return `<span class="image-match-warning" role="img" aria-label="${msg}" title="${msg}"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></span>`;
 }
 
-function identities(image) {
-  return imageIdentityKeys({ url: safeImage(image?.url), sourceUrl: safeLink(image?.sourceUrl) });
-}
-
-/** A temporary review surface: only onApply receives image changes; inputs and progress are never mutated. */
-export function mountImageReview(container, words, {
-  imageScoringSession: suppliedSession, imageSearchOptions = {}, onApply = () => {}, onCancel = () => {}, findImages = findRelevantImages, onProgress = () => {}, excludeUrls = [], originalWords = null, onFeedback = recordImagePreference, allowSkipPending = false
-} = {}) {
-  let imageScoringSession = suppliedSession || createImageScoringSession();
+export function mountImageReview(container, words, { imageScoringSession: suppliedSession, imageSearchOptions = {}, onApply = () => {}, onCancel = () => {}, findImages = findRelevantImages, onProgress = () => {}, excludeUrls = [], originalWords = null, onFeedback = recordImagePreference, allowSkipPending = false } = {}) {
+  let session = suppliedSession || createImageScoringSession(), active = true, applying = false, applyError = '';
   const headingId = `image-review-heading-${++reviewId}`;
-  const rows = (Array.isArray(words) ? words : []).map((word, index) => {
-    const original = clone(word);
-    const candidates = (Array.isArray(word.imageCandidates) ? word.imageCandidates : []).filter(image => safeImage(image?.url)).map(clone);
-    const proposal = candidates.find(image => image.url === word.imageUrl && image.ml?.screening !== 'pending') || currentImage(word) || candidates.find(image => image.ml?.screening !== 'pending') || null;
+  const rows = (Array.isArray(words) ? words : []).map((word, idx) => {
+    const original = clone(word), candidates = (Array.isArray(word.imageCandidates) ? word.imageCandidates : []).filter(i => safeImage(i?.url)).map(clone);
+    const proposal = candidates.find(i => i.url === word.imageUrl && !isPending(i)) || currentImage(word) || candidates.find(i => !isPending(i)) || null;
     if (!candidates.length && proposal) candidates.push(proposal);
     delete original.imageCandidates;
-    // Preparation may attach a proposal to a previously imageless word. Skip
-    // must restore its real saved image state, rather than accept that proposal.
-    if (Array.isArray(originalWords)) Object.assign(original, imageSelectionPatch(currentImage(originalWords[index] || {})));
+    if (Array.isArray(originalWords)) Object.assign(original, imageSelectionPatch(currentImage(originalWords[idx] || {})));
     const automatic = canAutoSelectImage(candidates);
-    return { original, proposal, candidates, visibleCount: IMAGE_REVIEW_BATCH_SIZE, automatic, explicit: false, decision: automatic ? 'keep' : 'pending', viewed: new Set(), seen: new Set([...identities(proposal), ...candidates.flatMap(identities)]), page: Array.isArray(word.imageCandidates) && word.imageCandidates.length ? 1 : 0, revision: 0, controller: null, loading: false, error: '' };
+    return { original, proposal, candidates, visibleCount: IMAGE_REVIEW_BATCH_SIZE, automatic, explicit: false, decision: automatic ? 'keep' : 'pending', viewed: new Set(), seen: new Set([...ids(proposal), ...candidates.flatMap(ids)]), page: Array.isArray(word.imageCandidates) && word.imageCandidates.length ? 1 : 0, revision: 0, controller: null, loading: false, error: '' };
   });
-  let active = true;
-  let applying = false;
-  let applyError = '';
 
-  function reserved(index) {
-    const urls = new Set(excludeUrls.flatMap(url => imageIdentityKeys({ url })));
-    rows.forEach((row, otherIndex) => {
-      if (index === otherIndex) return;
-      // Originals remain reserved because Skip leaves their existing image unchanged.
-      for (const image of [currentImage(row.original), row.decision === 'skip' ? null : row.proposal]) {
-        for (const url of identities(image)) urls.add(url);
-      }
-    });
-    return urls;
-  }
+  const reserved = idx => new Set([...excludeUrls.flatMap(url => imageIdentityKeys({ url })), ...rows.flatMap((r, i) => i === idx ? [] : [currentImage(r.original), r.decision === 'skip' ? null : r.proposal].flatMap(ids))]);
+  const conflict = (idx, img) => ids(img).some(u => reserved(idx).has(u));
+  const counts = () => ({ total: rows.length, kept: rows.filter(r => r.decision === 'keep').length, skipped: rows.filter(r => r.decision === 'skip').length, pending: rows.filter(r => r.decision === 'pending').length, loading: rows.filter(r => r.loading).length });
 
-  const conflict = (index, image) => identities(image).some(url => reserved(index).has(url));
-  // Normal choices teach preferences over loaded, visible alternatives only.
-  function rememberVisible(index) {
-    const row = rows[index];
-    const width = globalThis.innerWidth || globalThis.document?.documentElement?.clientWidth;
-    const height = globalThis.innerHeight || globalThis.document?.documentElement?.clientHeight;
-    if (!width || !height) return;
-    for (const img of container.querySelectorAll?.(`[data-image-review-index="${index}"][data-image-review-action="choose"] img`) || []) {
+  function rememberVisible(idx) {
+    const w = globalThis.innerWidth || globalThis.document?.documentElement?.clientWidth, h = globalThis.innerHeight || globalThis.document?.documentElement?.clientHeight;
+    if (!w || !h) return;
+    for (const img of container.querySelectorAll?.(`[data-image-review-index="${idx}"][data-image-review-action="choose"] img`) || []) {
       if (!img.complete || !img.naturalWidth) continue;
-      const candidateIndex = Number(img.closest('[data-image-review-candidate]').dataset.imageReviewCandidate);
-      const candidate = row.candidates[candidateIndex];
-      if (!candidate || conflict(index, candidate)) continue;
-      const rect = img.getBoundingClientRect();
-      const area = rect.width * rect.height;
-      const visible = Math.max(0, Math.min(rect.right, width) - Math.max(rect.left, 0)) * Math.max(0, Math.min(rect.bottom, height) - Math.max(rect.top, 0));
-      if (area > 0 && visible / area >= .5) row.viewed.add(candidate.url);
+      const cand = rows[idx].candidates[Number(img.closest('[data-image-review-candidate]').dataset.imageReviewCandidate)];
+      if (!cand || conflict(idx, cand)) continue;
+      const r = img.getBoundingClientRect(), area = r.width * r.height, vis = Math.max(0, Math.min(r.right, w) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, h) - Math.max(r.top, 0));
+      if (area > 0 && vis / area >= .5) rows[idx].viewed.add(cand.url);
     }
   }
 
-  const choiceLabels = row => imageChoiceLabels(row.original, row.proposal,
-    [...row.viewed].map(url => row.candidates.find(candidate => candidate.url === url)).filter(image => image && !conflict(rows.indexOf(row), image)));
-
-  function counts() {
-    return { total: rows.length, kept: rows.filter(row => row.decision === 'keep').length, skipped: rows.filter(row => row.decision === 'skip').length,
-      pending: rows.filter(row => row.decision === 'pending').length, loading: rows.filter(row => row.loading).length };
-  }
-
-  function render() {
-    updateAnimatedLayout(container, renderContent, { selector: '[data-image-review-key]', keys: node => [node.dataset?.imageReviewKey], preserveAnchor: false });
-  }
+  const render = () => updateAnimatedLayout(container, renderContent, { selector: '[data-image-review-key]', keys: n => [n.dataset?.imageReviewKey], preserveAnchor: false });
   function renderContent() {
     if (!active) return;
-    const progress = counts();
-    const single = rows.length === 1;
-    const addSingle = allowSkipPending && single;
-    const focus = globalThis.document?.activeElement;
-    const focusedChoice = focus?.dataset?.imageReviewAction && container.contains?.(focus) ? { ...focus.dataset } : null;
-    if (focusedChoice?.imageReviewKey) focusedChoice.url = JSON.parse(focusedChoice.imageReviewKey)[1];
-    container.innerHTML = `<section class="image-review ${single ? 'image-review--single' : ''}" aria-labelledby="${headingId}">
-      <header class="image-review__heading"><div><h2 id="${headingId}">${single ? 'Choose an image' : 'Choose your images'}</h2></div></header>
-      <div class="image-review__grid">${rows.map((row, index) => {
-        const chosen = row.decision === 'keep' ? row.proposal : null;
-        const existing = currentImage(row.original);
-        const firstAvailable = row.candidates.findIndex(candidate => candidate.ml?.screening !== 'pending' && !conflict(index, candidate));
-        const status = row.loading ? 'Finding more images…' : row.error || (row.decision === 'skip' ? (existing ? 'Current image kept.' : 'No image. Your word and meaning will still be saved.') : chosen ? (row.automatic && !row.explicit ? 'Suggested photo. You can change it.' : 'Selected. Save to use this image.') : row.candidates[0]?.ml?.screening === 'not-scored' ? 'Image matching could not finish. These suggestions have not been checked.' : row.candidates[0]?.ml?.belowThreshold ? 'No images passed the match threshold. Choose from the closest matches.' : 'Tap an image to select it.');
-        return `<article class="image-review__card ${chosen ? 'is-kept' : row.decision === 'skip' ? 'is-without-image' : ''}" aria-busy="${row.loading || row.candidates.some(image => image.ml?.screening === 'pending')}">
-          <div class="image-review__meaning"><h3>${escapeHtml(row.original.word)}</h3><p>${escapeHtml(row.original.definition)}</p></div>
-          ${row.candidates.length ? `<div class="image-review__choices" role="radiogroup" aria-label="Image options for ${escapeHtml(row.original.word)}">${row.candidates.slice(0, row.visibleCount).map((candidate, candidateIndex) => {
-            const selected = chosen?.url === candidate.url;
-            const layoutKey = escapeHtml(JSON.stringify([index, candidate.url]));
-            if (candidate.ml?.screening === 'pending') return `<div class="image-review__choice image-review__placeholder" data-image-review-key="${layoutKey}" aria-label="Image ${candidateIndex + 1} waiting to be checked" aria-busy="true"><span class="image-review__skeleton" aria-hidden="true"></span><span class="image-review__choice-label">Checking image…</span></div>`;
-            const unavailable = conflict(index, candidate) || candidate.ml?.screening === 'pending';
-            const warning = renderImageUncertaintyBadge(candidate);
-            return `<button type="button" role="radio" aria-checked="${selected}" tabindex="${selected || !chosen && candidateIndex === firstAvailable ? 0 : -1}" class="image-review__choice ${selected ? 'is-selected' : ''}" data-image-review-key="${layoutKey}" data-image-review-action="choose" data-image-review-index="${index}" data-image-review-candidate="${candidateIndex}" aria-label="Choose image ${candidateIndex + 1} for ${escapeHtml(row.original.word)}${warning ? candidate.ml?.screening === 'not-scored' ? ' — not checked' : ' — uncertain match' : ''}" ${applying || unavailable ? 'disabled' : ''}><img src="${escapeHtml(safeImage(candidate.thumbnailUrl) || safeImage(candidate.url))}" alt="${escapeHtml(candidate.title || `Option ${candidateIndex + 1}`)}" loading="${candidateIndex < 9 ? 'eager' : 'lazy'}" decoding="async"><span class="image-review__choice-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span><span class="image-review__choice-label">${warning}${selected ? 'Selected' : `Option ${candidateIndex + 1}`}</span></button>`;
-          }).join('')}</div>` : '<div class="image-review__empty"><i class="fa-regular fa-image" aria-hidden="true"></i><span>No images yet. You can add one later.</span></div>'}
-          <div class="image-review__row-actions">${row.proposal ? `<button type="button" class="image-review__secondary" data-image-review-action="wrong" data-image-review-index="${index}" ${applying ? 'disabled' : ''}>Wrong meaning</button><button type="button" class="image-review__secondary" data-image-review-action="background" data-image-review-index="${index}" ${applying ? 'disabled' : ''}>Target too small / in background</button>` : ''}<button type="button" class="image-review__secondary" data-image-review-action="next" data-image-review-index="${index}" ${row.loading || applying || row.candidates.some(image => image.ml?.screening === 'pending') ? 'disabled' : ''}><i class="fa-solid fa-rotate" aria-hidden="true"></i> ${row.loading ? 'Searching…' : row.candidates.length ? 'Find more' : 'Find images'}</button>${addSingle ? '' : `<button type="button" class="image-review__secondary" data-image-review-action="skip" data-image-review-index="${index}" aria-pressed="${row.decision === 'skip'}" ${applying ? 'disabled' : ''}>${existing ? 'Keep current image' : 'No image'}</button>`}</div>
-          <p class="image-review__status ${row.error ? 'image-review__error' : ''}" role="status" aria-live="polite">${escapeHtml(status)}</p>
-          ${chosen ? `<p class="image-review__credit">${safeLink(chosen.sourceUrl) ? `<a href="${escapeHtml(safeLink(chosen.sourceUrl))}" target="_blank" rel="noopener noreferrer">${escapeHtml(chosen.attribution || chosen.source || 'Image source')}</a>` : escapeHtml(chosen.attribution || chosen.source || '')}${chosen.license ? ` · ${escapeHtml(chosen.license)}` : ''}</p>` : ''}
-        </article>`;
-      }).join('')}</div>
-      <footer class="image-review__footer">${single ? '' : `<span class="image-review__count">${progress.kept} of ${progress.total} images selected</span>`}<button type="button" class="image-review__back" data-image-review-action="cancel" ${applying ? 'disabled' : ''}>Back</button>${addSingle && progress.kept ? `<button type="button" class="image-review__secondary" data-image-review-action="skip" data-image-review-index="0" ${applying ? 'disabled' : ''}>Save without image</button>` : ''}<button type="button" class="image-review__save" data-image-review-action="apply" ${!rows.length || (!allowSkipPending && progress.pending) || applying ? 'disabled' : ''}>${applying ? 'Saving…' : allowSkipPending ? single ? progress.kept ? 'Save word' : 'Save without image' : `Save ${rows.length} words` : 'Save images'}</button></footer>
-      ${applyError ? `<p class="image-review__status image-review__error" role="alert">${escapeHtml(applyError)}</p>` : ''}
-    </section>`;
-    if (focusedChoice) {
-      if (focusedChoice.url) focusedChoice.imageReviewCandidate = rows[Number(focusedChoice.imageReviewIndex)]?.candidates.findIndex(image => image.url === focusedChoice.url);
-      const selector = `[data-image-review-action="${focusedChoice.imageReviewAction}"]${focusedChoice.imageReviewIndex != null ? `[data-image-review-index="${Number(focusedChoice.imageReviewIndex)}"]` : ''}${focusedChoice.imageReviewCandidate != null ? `[data-image-review-candidate="${Number(focusedChoice.imageReviewCandidate)}"]` : ''}`;
-      container.querySelector?.(selector)?.focus?.({ preventScroll: true });
+    const progress = counts(), single = rows.length === 1, addSingle = allowSkipPending && single, focus = globalThis.document?.activeElement;
+    const focused = focus?.dataset?.imageReviewAction && container.contains?.(focus) ? { ...focus.dataset } : null;
+    if (focused?.imageReviewKey) focused.url = JSON.parse(focused.imageReviewKey)[1];
+    container.innerHTML = `<section class="image-review ${single ? 'image-review--single' : ''}" aria-labelledby="${headingId}"><header class="image-review__heading"><div><h2 id="${headingId}">${single ? 'Choose an image' : 'Choose your images'}</h2></div></header><div class="image-review__grid">${rows.map((row, idx) => {
+      const chosen = row.decision === 'keep' ? row.proposal : null, existing = currentImage(row.original), firstOk = row.candidates.findIndex(c => !isPending(c) && !conflict(idx, c)), busy = row.loading || row.candidates.some(isPending);
+      const status = row.loading ? 'Finding more images…' : row.error || (row.decision === 'skip' ? (existing ? 'Current image kept.' : 'No image. Your word and meaning will still be saved.') : chosen ? (row.automatic && !row.explicit ? 'Suggested photo. You can change it.' : 'Selected. Save to use this image.') : row.candidates[0]?.ml?.screening === 'not-scored' ? 'Image matching could not finish. These suggestions have not been checked.' : row.candidates[0]?.ml?.belowThreshold ? 'No images passed the match threshold. Choose from the closest matches.' : 'Tap an image to select it.');
+      return `<article class="image-review__card ${chosen ? 'is-kept' : row.decision === 'skip' ? 'is-without-image' : ''}" aria-busy="${busy}"><div class="image-review__meaning"><h3>${escapeHtml(row.original.word)}</h3><p>${escapeHtml(row.original.definition)}</p></div>${row.candidates.length ? `<div class="image-review__choices" role="radiogroup" aria-label="Image options for ${escapeHtml(row.original.word)}">${row.candidates.slice(0, row.visibleCount).map((c, ci) => {
+        const sel = chosen?.url === c.url, key = escapeHtml(JSON.stringify([idx, c.url]));
+        if (isPending(c)) return `<div class="image-review__choice image-review__placeholder" data-image-review-key="${key}" aria-label="Image ${ci + 1} waiting to be checked" aria-busy="true"><span class="image-review__skeleton" aria-hidden="true"></span><span class="image-review__choice-label">Checking image…</span></div>`;
+        const warn = renderImageUncertaintyBadge(c);
+        return `<button type="button" role="radio" aria-checked="${sel}" tabindex="${sel || (!chosen && ci === firstOk) ? 0 : -1}" class="image-review__choice ${sel ? 'is-selected' : ''}" data-image-review-key="${key}" data-image-review-action="choose" data-image-review-index="${idx}" data-image-review-candidate="${ci}" aria-label="Choose image ${ci + 1} for ${escapeHtml(row.original.word)}${warn ? (c.ml?.screening === 'not-scored' ? ' — not checked' : ' — uncertain match') : ''}" ${applying || conflict(idx, c) ? 'disabled' : ''}><img src="${escapeHtml(safeImage(c.thumbnailUrl) || safeImage(c.url))}" alt="${escapeHtml(c.title || `Option ${ci + 1}`)}" loading="${ci < 9 ? 'eager' : 'lazy'}" decoding="async"><span class="image-review__choice-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span><span class="image-review__choice-label">${warn}${sel ? 'Selected' : `Option ${ci + 1}`}</span></button>`;
+      }).join('')}</div>` : '<div class="image-review__empty"><i class="fa-regular fa-image" aria-hidden="true"></i><span>No images yet. You can add one later.</span></div>'}<div class="image-review__row-actions">${row.proposal ? `<button type="button" class="image-review__secondary" data-image-review-action="wrong" data-image-review-index="${idx}" ${applying ? 'disabled' : ''}>Wrong meaning</button><button type="button" class="image-review__secondary" data-image-review-action="background" data-image-review-index="${idx}" ${applying ? 'disabled' : ''}>Target too small / in background</button>` : ''}<button type="button" class="image-review__secondary" data-image-review-action="next" data-image-review-index="${idx}" ${busy || applying ? 'disabled' : ''}><i class="fa-solid fa-rotate" aria-hidden="true"></i> ${row.loading ? 'Searching…' : row.candidates.length ? 'Find more' : 'Find images'}</button>${addSingle ? '' : `<button type="button" class="image-review__secondary" data-image-review-action="skip" data-image-review-index="${idx}" aria-pressed="${row.decision === 'skip'}" ${applying ? 'disabled' : ''}>${existing ? 'Keep current image' : 'No image'}</button>`}</div><p class="image-review__status ${row.error ? 'image-review__error' : ''}" role="status" aria-live="polite">${escapeHtml(status)}</p>${chosen ? `<p class="image-review__credit">${safeLink(chosen.sourceUrl) ? `<a href="${escapeHtml(safeLink(chosen.sourceUrl))}" target="_blank" rel="noopener noreferrer">${escapeHtml(chosen.attribution || chosen.source || 'Image source')}</a>` : escapeHtml(chosen.attribution || chosen.source || '')}${chosen.license ? ` · ${escapeHtml(chosen.license)}` : ''}</p>` : ''}</article>`;
+    }).join('')}</div><footer class="image-review__footer">${single ? '' : `<span class="image-review__count">${progress.kept} of ${progress.total} images selected</span>`}<button type="button" class="image-review__back" data-image-review-action="cancel" ${applying ? 'disabled' : ''}>Back</button>${addSingle && progress.kept ? `<button type="button" class="image-review__secondary" data-image-review-action="skip" data-image-review-index="0" ${applying ? 'disabled' : ''}>Save without image</button>` : ''}<button type="button" class="image-review__save" data-image-review-action="apply" ${!rows.length || (!allowSkipPending && progress.pending) || applying ? 'disabled' : ''}>${applying ? 'Saving…' : allowSkipPending ? (single ? (progress.kept ? 'Save word' : 'Save without image') : `Save ${rows.length} words`) : 'Save images'}</button></footer>${applyError ? `<p class="image-review__status image-review__error" role="alert">${escapeHtml(applyError)}</p>` : ''}</section>`;
+    if (focused) {
+      if (focused.url) focused.imageReviewCandidate = rows[Number(focused.imageReviewIndex)]?.candidates.findIndex(i => i.url === focused.url);
+      container.querySelector?.(`[data-image-review-action="${focused.imageReviewAction}"]${focused.imageReviewIndex != null ? `[data-image-review-index="${Number(focused.imageReviewIndex)}"]` : ''}${focused.imageReviewCandidate != null ? `[data-image-review-candidate="${Number(focused.imageReviewCandidate)}"]` : ''}`)?.focus?.({ preventScroll: true });
     }
-    try { onProgress(progress); } catch { /* A host progress indicator cannot interrupt review. */ }
+    try { onProgress(progress); } catch { /* ignore */ }
   }
 
-  async function nextImage(index) {
-    const row = rows[index];
+  async function nextImage(idx) {
+    const row = rows[idx];
     if (row.loading || applying) return;
-    if (row.visibleCount < row.candidates.length) { row.visibleCount += IMAGE_REVIEW_BATCH_SIZE; render(); return; }
-    if (row.candidates.some(image => image.ml?.screening === 'pending')) return;
-    if (imageScoringSession.closed) imageScoringSession = createImageScoringSession();
+    if (row.visibleCount < row.candidates.length) { row.visibleCount += IMAGE_REVIEW_BATCH_SIZE; return render(); }
+    if (row.candidates.some(isPending)) return;
+    if (session.closed) session = createImageScoringSession();
     row.controller?.abort();
-    const controller = new AbortController();
-    row.controller = controller;
-    const revision = ++row.revision;
-    const kept = row.decision === 'keep';
-    row.loading = true;
-    row.error = '';
-    row.page++;
-    const excluded = new Set([...reserved(index), ...row.seen]);
+    const ctrl = row.controller = new AbortController(), rev = ++row.revision, kept = row.decision === 'keep';
+    row.loading = true; row.error = ''; row.page++;
+    const excluded = new Set([...reserved(idx), ...row.seen]);
     render();
     try {
-      const candidates = await findImages(clone(row.original), { ...imageSearchOptions, imageScoringSession, deferImageScoring: true, limit: IMAGE_REVIEW_BATCH_SIZE, page: row.page, excludeUrls: [...excluded], signal: imageSearchOptions.signal ? AbortSignal.any([controller.signal, imageSearchOptions.signal]) : controller.signal });
-      if (!active || revision !== row.revision || controller.signal.aborted) return;
-      const candidate = (Array.isArray(candidates) ? candidates : []).find(image => safeImage(image?.url)
-        && !identities(image).some(url => excluded.has(url)) && image.ml?.screening !== 'pending' && !conflict(index, image));
-      if (!candidate && !candidates.some(image => image.ml?.screening === 'pending')) {
-        row.error = 'No different image found. Try another search or save without a new image.';
-      } else {
-        const fresh = candidates.filter(image => safeImage(image?.url) && !identities(image).some(url => excluded.has(url)) && !conflict(index, image)).map(clone);
-        row.candidates = [...row.candidates, ...fresh];
-        row.visibleCount = row.candidates.length;
-        if (!kept && candidate) row.proposal = clone(candidate);
-        row.automatic = !kept && canAutoSelectImage(row.candidates);
-        if (!kept) row.explicit = false;
-        if (row.automatic) row.decision = 'keep';
-        for (const url of row.candidates.flatMap(identities)) row.seen.add(url);
+      const found = await findImages(clone(row.original), { ...imageSearchOptions, imageScoringSession: session, deferImageScoring: true, limit: IMAGE_REVIEW_BATCH_SIZE, page: row.page, excludeUrls: [...excluded], signal: imageSearchOptions.signal ? AbortSignal.any([ctrl.signal, imageSearchOptions.signal]) : ctrl.signal });
+      if (!active || rev !== row.revision || ctrl.signal.aborted) return;
+      const list = Array.isArray(found) ? found : [], fresh = list.filter(i => safeImage(i?.url) && !ids(i).some(u => excluded.has(u)) && !conflict(idx, i)).map(clone), ready = fresh.find(i => !isPending(i));
+      if (!ready && !list.some(isPending)) row.error = 'No different image found. Try another search or save without a new image.';
+      else {
+        row.candidates = [...row.candidates, ...fresh]; row.visibleCount = row.candidates.length;
+        if (!kept && ready) row.proposal = clone(ready);
+        row.automatic = !kept && canAutoSelectImage(row.candidates); if (!kept) row.explicit = false; if (row.automatic) row.decision = 'keep';
+        for (const u of row.candidates.flatMap(ids)) row.seen.add(u);
       }
-    } catch {
-      if (active && revision === row.revision && !controller.signal.aborted) row.error = 'Images are unavailable right now. Your word can still be saved.';
-    } finally {
-      if (active && revision === row.revision && !controller.signal.aborted) { row.loading = false; render(); watchRow(index); }
-    }
+    } catch { if (active && rev === row.revision && !ctrl.signal.aborted) row.error = 'Images are unavailable right now. Your word can still be saved.'; }
+    finally { if (active && rev === row.revision && !ctrl.signal.aborted) { row.loading = false; render(); watchRow(idx); } }
   }
 
   async function apply() {
-    if (applying || !rows.length || rows.some(row => !allowSkipPending && row.decision === 'pending')) return;
-    if (rows.some((row, index) => row.decision === 'keep' && conflict(index, row.proposal))) {
-      applyError = 'Choose different images for meanings sharing the same photo.';
-      render();
-      return;
-    }
-    rows.forEach(row => {
-      row.unsubscribe?.(); row.controller?.abort(); row.revision++; row.loading = false;
-      row.candidates = row.candidates.filter(image => image.ml?.screening !== 'pending');
-    });
-    imageScoringSession.clear();
-    applying = true;
-    applyError = '';
-    render();
-    const result = rows.map(row => {
-      const word = clone(row.original);
-      return row.decision === 'keep' ? { ...word, ...imageSelectionPatch({ ...row.proposal, url: safeImage(row.proposal.url), sourceUrl: safeLink(row.proposal.sourceUrl) }) } : word;
-    });
+    if (applying || !rows.length || rows.some(r => !allowSkipPending && r.decision === 'pending')) return;
+    if (rows.some((r, i) => r.decision === 'keep' && conflict(i, r.proposal))) { applyError = 'Choose different images for meanings sharing the same photo.'; return render(); }
+    rows.forEach(r => { r.unsubscribe?.(); r.controller?.abort(); r.revision++; r.loading = false; r.candidates = r.candidates.filter(i => !isPending(i)); });
+    session.clear(); applying = true; applyError = ''; render();
+    const result = rows.map(r => r.decision === 'keep' ? { ...clone(r.original), ...imageSelectionPatch({ ...r.proposal, url: safeImage(r.proposal.url), sourceUrl: safeLink(r.proposal.sourceUrl) }) } : clone(r.original));
     try {
-      const feedback = [...rows.flatMap(row => row.rejections || []), ...rows.filter(row => row.decision === 'keep' && row.explicit).flatMap(row => choiceLabels(row))];
+      const feedback = [...rows.flatMap(r => r.rejections || []), ...rows.flatMap((r, i) => r.decision === 'keep' && r.explicit ? imageChoiceLabels(r.original, r.proposal, [...r.viewed].map(u => r.candidates.find(c => c.url === u)).filter(img => img && !conflict(i, img))) : [])];
       const applied = await onApply(result, { feedback });
-      for (const label of feedback) if (!Array.isArray(applied?.appliedIds) || applied.appliedIds.includes(label.word.id)) {
-        void Promise.resolve().then(() => onFeedback(label.word, label.action, label.image, { preferredImage: label.preferredImage, decisionId: label.decisionId, feedbackReason: label.feedbackReason })).catch(() => {});
-      }
-    }
-    catch { if (active) applyError = 'The images could not be applied. Your review choices are still here. Try again.'; }
+      for (const l of feedback) if (!Array.isArray(applied?.appliedIds) || applied.appliedIds.includes(l.word.id)) void Promise.resolve().then(() => onFeedback(l.word, l.action, l.image, { preferredImage: l.preferredImage, decisionId: l.decisionId, feedbackReason: l.feedbackReason })).catch(() => {});
+    } catch { if (active) applyError = 'The images could not be applied. Your review choices are still here. Try again.'; }
     finally { if (active) { applying = false; render(); } }
   }
 
-  function destroy() {
-    if (imageScoringSession !== suppliedSession) imageScoringSession.clear();
-    if (!active) return;
-    active = false;
-    rows.forEach(row => { row.unsubscribe?.(); row.controller?.abort(); });
-    container.removeEventListener('click', handleClick);
-    container.removeEventListener('keydown', handleKeydown);
+  function selectImage(idx, ci) {
+    const row = rows[idx], cand = row?.candidates[ci];
+    if (!cand || isPending(cand) || conflict(idx, cand)) return;
+    rememberVisible(idx); row.proposal = clone(cand); row.decision = 'keep'; row.explicit = true; row.error = '';
+    row.visibleCount = Math.max(row.visibleCount, Math.ceil((ci + 1) / IMAGE_REVIEW_BATCH_SIZE) * IMAGE_REVIEW_BATCH_SIZE);
   }
 
-  async function handleClick(event) {
-    const button = event.target.closest?.('[data-image-review-action]');
-    if (!active || !button || container.contains?.(button) === false || button.disabled || applying) return;
-    const action = button.dataset.imageReviewAction;
-    const index = Number(button.dataset.imageReviewIndex);
-    if (action === 'cancel') { destroy(); onCancel(); return; }
+  async function handleClick(e) {
+    const btn = e.target.closest?.('[data-image-review-action]');
+    if (!active || !btn || container.contains?.(btn) === false || btn.disabled || applying) return;
+    const action = btn.dataset.imageReviewAction, idx = Number(btn.dataset.imageReviewIndex);
+    if (action === 'cancel') { destroy(); return onCancel(); }
     if (action === 'apply') return apply();
-    if (action === 'keep-all') {
-      if (rows.some(row => row.loading)) return;
-      rows.forEach((row, rowIndex) => {
-        if (row.decision === 'pending') {
-          row.decision = row.proposal && !conflict(rowIndex, row.proposal) ? 'keep' : 'skip';
-          row.explicit = row.decision === 'keep';
-        }
-      });
-      render();
-      return;
-    }
-    const row = rows[index];
-    if (!row) return;
-    if (action === 'next') return nextImage(index);
+    if (action === 'keep-all') { if (!rows.some(r => r.loading)) { rows.forEach((r, i) => { if (r.decision === 'pending') { r.decision = r.proposal && !conflict(i, r.proposal) ? 'keep' : 'skip'; r.explicit = r.decision === 'keep'; } }); render(); } return; }
+    const row = rows[idx]; if (!row) return;
+    if (action === 'next') return nextImage(idx);
     if ((action === 'wrong' || action === 'background') && row.proposal) {
-      (row.rejections ||= []).push({ word: clone(row.original), action: 'wrong', image: clone(row.proposal),
-        ...(action === 'background' ? { feedbackReason: 'background' } : {}) });
-      row.candidates = row.candidates.filter(candidate => candidate.url !== row.proposal.url);
-      row.proposal = row.candidates.find(image => image.ml?.screening !== 'pending') || null; row.decision = 'pending'; row.explicit = false; row.automatic = false;
-      render(); return;
+      (row.rejections ||= []).push({ word: clone(row.original), action: 'wrong', image: clone(row.proposal), ...(action === 'background' ? { feedbackReason: 'background' } : {}) });
+      row.candidates = row.candidates.filter(c => c.url !== row.proposal.url);
+      row.proposal = row.candidates.find(i => !isPending(i)) || null; row.decision = 'pending'; row.explicit = false; row.automatic = false; return render();
     }
-    if (action === 'skip') {
-      row.unsubscribe?.(); row.controller?.abort(); row.revision++; row.loading = false; row.candidates = row.candidates.filter(image => image.ml?.screening !== 'pending'); row.decision = 'skip'; row.proposal = currentImage(row.original); row.explicit = false; row.error = '';
-      if (allowSkipPending && rows.length === 1) return apply();
-    }
-    if (action === 'choose') selectImage(index, Number(button.dataset.imageReviewCandidate));
-    if (action === 'keep' && row.proposal && !row.loading && !conflict(index, row.proposal)) { rememberVisible(index); row.decision = 'keep'; row.explicit = true; row.error = ''; }
+    if (action === 'skip') { row.unsubscribe?.(); row.controller?.abort(); row.revision++; row.loading = false; row.candidates = row.candidates.filter(i => !isPending(i)); row.decision = 'skip'; row.proposal = currentImage(row.original); row.explicit = false; row.error = ''; if (allowSkipPending && rows.length === 1) return apply(); }
+    if (action === 'choose') selectImage(idx, Number(btn.dataset.imageReviewCandidate));
+    if (action === 'keep' && row.proposal && !row.loading && !conflict(idx, row.proposal)) { rememberVisible(idx); row.decision = 'keep'; row.explicit = true; row.error = ''; }
     render();
   }
 
-  function selectImage(index, candidateIndex) {
-    const row = rows[index];
-    const candidate = row?.candidates[candidateIndex];
-    if (!candidate || candidate.ml?.screening === 'pending' || conflict(index, candidate)) return;
-    rememberVisible(index);
-    row.proposal = clone(candidate); row.decision = 'keep'; row.explicit = true; row.error = '';
-    // Keyboard navigation can reach choices retained from an older, larger batch.
-    row.visibleCount = Math.max(row.visibleCount, Math.ceil((candidateIndex + 1) / IMAGE_REVIEW_BATCH_SIZE) * IMAGE_REVIEW_BATCH_SIZE);
-  }
-
-  function handleKeydown(event) {
-    const button = event.target.closest?.('[data-image-review-action="choose"]');
-    if (!active || applying || !button || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-    const index = Number(button.dataset.imageReviewIndex);
-    const row = rows[index];
-    if (!row) return;
-    const choices = row.candidates.map((image, i) => image.ml?.screening !== 'pending' && !conflict(index, image) ? i : -1).filter(i => i >= 0);
+  function handleKeydown(e) {
+    const btn = e.target.closest?.('[data-image-review-action="choose"]');
+    if (!active || applying || !btn || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+    const idx = Number(btn.dataset.imageReviewIndex), choices = rows[idx]?.candidates.map((img, i) => !isPending(img) && !conflict(idx, img) ? i : -1).filter(i => i >= 0) || [];
     if (!choices.length) return;
-    event.preventDefault();
-    const current = choices.indexOf(Number(button.dataset.imageReviewCandidate));
-    const direction = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -1 : 1;
-    const target = event.key === 'Home' ? choices[0] : event.key === 'End' ? choices.at(-1) : choices[(current + direction + choices.length) % choices.length];
-    selectImage(index, target);
-    render();
-    container.querySelector?.(`[data-image-review-action="choose"][data-image-review-index="${index}"][data-image-review-candidate="${target}"]`)?.focus?.({preventScroll:true});
+    e.preventDefault();
+    const cur = choices.indexOf(Number(btn.dataset.imageReviewCandidate)), dir = ['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 1;
+    const target = e.key === 'Home' ? choices[0] : e.key === 'End' ? choices.at(-1) : choices[(cur + dir + choices.length) % choices.length];
+    selectImage(idx, target); render();
+    container.querySelector?.(`[data-image-review-action="choose"][data-image-review-index="${idx}"][data-image-review-candidate="${target}"]`)?.focus?.({ preventScroll: true });
   }
 
-  function watchRow(index) {
-    const row = rows[index];
-    const job = row.candidates.find(image => image.ml?.screening === 'pending')?.ml.reviewJob;
+  function watchRow(idx) {
+    const row = rows[idx], job = row.candidates.find(isPending)?.ml.reviewJob;
     if (!job || row.decision === 'skip') return;
     row.unsubscribe?.();
-    const revision = row.revision;
-    const previousUrls = new Set(row.candidates.filter(image => image.ml?.reviewJob === job).map(image => image.url));
-    row.unsubscribe = imageScoringSession.subscribe(job, images => {
-      if (!active || applying || row.revision !== revision || row.decision === 'skip') return;
-      const rejected = new Set((row.rejections || []).map(label => label.image.url));
-      const fresh = images.filter(image => !rejected.has(image.url) && safeImage(image.url)).map(clone);
-      if (row.explicit && row.proposal && previousUrls.has(row.proposal.url) && !fresh.some(image => image.url === row.proposal.url)) fresh.push(row.proposal);
-      row.candidates = [...row.candidates.filter(image => !previousUrls.has(image.url)), ...fresh];
-      const quality = image => image.ml?.screening === 'pending' ? 3 : image.ml?.screening === 'not-scored' ? 2 : image.ml?.belowThreshold ? 1 : 0;
-      row.candidates.sort((a, b) => quality(a) - quality(b) || (Number(b.ml?.score) || 0) - (Number(a.ml?.score) || 0));
-      if (!row.explicit) {
-        row.proposal = row.candidates.find(image => image.ml?.screening !== 'pending' && !conflict(index, image)) || null;
-        row.automatic = canAutoSelectImage(row.candidates.filter(image => image.ml?.screening !== 'pending'));
-        row.decision = row.automatic ? 'keep' : 'pending';
-      }
+    const rev = row.revision, prevUrls = new Set(row.candidates.filter(i => i.ml?.reviewJob === job).map(i => i.url));
+    row.unsubscribe = session.subscribe(job, images => {
+      if (!active || applying || row.revision !== rev || row.decision === 'skip') return;
+      const rejected = new Set((row.rejections || []).map(l => l.image.url)), fresh = images.filter(i => !rejected.has(i.url) && safeImage(i.url)).map(clone);
+      if (row.explicit && row.proposal && prevUrls.has(row.proposal.url) && !fresh.some(i => i.url === row.proposal.url)) fresh.push(row.proposal);
+      row.candidates = [...row.candidates.filter(i => !prevUrls.has(i.url)), ...fresh];
+      const rank = i => isPending(i) ? 3 : i.ml?.screening === 'not-scored' ? 2 : i.ml?.belowThreshold ? 1 : 0;
+      row.candidates.sort((a, b) => rank(a) - rank(b) || (Number(b.ml?.score) || 0) - (Number(a.ml?.score) || 0));
+      if (!row.explicit) { row.proposal = row.candidates.find(i => !isPending(i) && !conflict(idx, i)) || null; row.automatic = canAutoSelectImage(row.candidates.filter(i => !isPending(i))); row.decision = row.automatic ? 'keep' : 'pending'; }
       render();
     });
   }
 
-  container.addEventListener('click', handleClick);
-  container.addEventListener('keydown', handleKeydown);
-  render();
-  rows.forEach((_, index) => watchRow(index));
+  function destroy() {
+    if (session !== suppliedSession) session.clear();
+    if (!active) return; active = false;
+    rows.forEach(r => { r.unsubscribe?.(); r.controller?.abort(); });
+    container.removeEventListener('click', handleClick); container.removeEventListener('keydown', handleKeydown);
+  }
+  container.addEventListener('click', handleClick); container.addEventListener('keydown', handleKeydown);
+  render(); rows.forEach((_, i) => watchRow(i));
   return { destroy };
 }

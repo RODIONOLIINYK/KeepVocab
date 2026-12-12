@@ -1,457 +1,442 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mountImageReview } from '../js/components/ImageReview.js';
+import {
+  activeImageResultCandidates, activeImageSearchQueries, groupWordCards, imageUrlsUsedByOtherWords,
+  nextImageSuggestionState, remainingImageCandidates, renderLibraryView, reusedImageUrls, reviewedImagePatch,
+} from '../js/components/LibraryView.js';
+import { renderVisualMatchMode } from '../js/components/VisualMatchMode.js';
+import { imageSenseFingerprint } from '../js/services/imageSearch.js';
+import { driveSync } from '../js/services/driveSync.js?v=18908';
+import { CLIP_TAG } from '../js/ml/clipConfig.js';
+import { canAutoSelectImage } from '../js/services/imagePolicy.js';
+import { withGlobals, makeStorage } from './helpers/testEnv.mjs';
 
-class Container {
+class ReviewContainer {
   innerHTML = '';
   listeners = new Set();
-  addEventListener(type, callback) { if (type === 'keydown') { this.keyHandler = callback; return; } assert.equal(type, 'click'); this.listeners.add(callback); }
-  removeEventListener(type, callback) { if (type === 'keydown') { this.keyHandler = null; return; } this.listeners.delete(callback); }
+  addEventListener(type, cb) { if (type === 'keydown') { this.keyHandler = cb; return; } assert.equal(type, 'click'); this.listeners.add(cb); }
+  removeEventListener(type, cb) { if (type === 'keydown') { this.keyHandler = null; return; } this.listeners.delete(cb); }
   contains() { return true; }
   click(action, index = 0, candidateIndex = 0) {
-    const button = { dataset: { imageReviewAction: action, imageReviewIndex: String(index), imageReviewCandidate: String(candidateIndex) } };
-    return Promise.all([...this.listeners].map(callback => callback({ target: { closest: () => button } })));
+    const btn = { dataset: { imageReviewAction: action, imageReviewIndex: String(index), imageReviewCandidate: String(candidateIndex) } };
+    return Promise.all([...this.listeners].map(cb => cb({ target: { closest: () => btn } })));
   }
 }
 
-const image = id => ({ url: `https://images.example/${id}.jpg`, thumbnailUrl: `https://images.example/${id}-thumb.jpg`, sourceUrl: `https://sources.example/${id}`, attribution: 'Photographer', license: 'CC BY', searchQuery: 'specific visible scene' });
-const word = (id, hasImage = true) => ({ id, word: `word ${id}`, definition: `The exact full meaning for ${id}.`, imageUrl: hasImage ? image(id).url : '', imageSourceUrl: hasImage ? image(id).sourceUrl : '', lastRecalledAt: '2026-10-20T12:00:00Z', recallStats: { correct: 9, attempts: 10 }, imageFeedback: { goodUrls: [], rejectedUrls: [] } });
+class LibraryContainer {
+  controls = new Map();
+  markup = '';
+  set innerHTML(v) { this.markup = v; this.controls.clear(); }
+  get innerHTML() { return this.markup; }
+  control(key, dataset = {}) {
+    if (!this.controls.has(key)) this.controls.set(key, {
+      dataset, value: '', textContent: '', listeners: {},
+      addEventListener(type, cb) { this.listeners[type] = cb; },
+      scrollIntoView() {},
+      querySelector: sel => (sel === 'img' ? { complete: true, naturalWidth: 300, getBoundingClientRect: () => ({ left: 0, top: 0, right: 300, bottom: 200, width: 300, height: 200 }) } : null),
+    });
+    return this.controls.get(key);
+  }
+  querySelector(sel) { return sel.startsWith('#') && this.markup.includes(`id="${sel.slice(1)}"`) ? this.control(sel) : null; }
+  querySelectorAll(sel) {
+    if (!['[data-edit-word]', '[data-library-image]', '[data-image-concept]'].includes(sel)) return [];
+    const attr = sel.slice(1, -1), prop = attr.slice(5).replace(/-([a-z])/g, (_, l) => l.toUpperCase());
+    return [...this.markup.matchAll(new RegExp(`${attr}="([^"]*)"`, 'g'))].map(m => this.control(`${attr}:${m[1]}`, { [prop]: m[1] }));
+  }
+  click(sel, index = 0) {
+    const btn = sel.startsWith('#') ? this.querySelector(sel) : this.querySelectorAll(sel)[index];
+    assert.ok(btn?.listeners.click, `${sel} has a click handler`);
+    return btn.listeners.click({ currentTarget: btn });
+  }
+}
 
-test('review requires explicit decisions, applies image metadata only, and never mutates source progress', async () => {
-  const container = new Container();
-  const source = [word('first'), word('second', false)];
-  const saved = structuredClone(source);
-  const applied = [];
-  mountImageReview(container, source, { onApply: words => applied.push(words), findImages: async () => [image('new')] });
-  await container.click('apply');
-  assert.equal(applied.length, 0);
-  await container.click('next', 0);
-  assert.match(container.innerHTML, /new-thumb\.jpg/);
-  await container.click('apply');
-  assert.equal(applied.length, 0);
-  await container.click('keep', 0);
-  await container.click('skip', 1);
-  assert.equal(applied.length, 0);
-  await container.click('apply');
-  assert.equal(applied.length, 1);
-  assert.equal(applied[0][0].imageUrl, image('new').url);
-  assert.equal(applied[0][0].imageAttribution, 'Photographer');
+const img = id => ({ url: `https://images.example/${id}.jpg`, thumbnailUrl: `https://images.example/${id}-thumb.jpg`, sourceUrl: `https://sources.example/${id}`, attribution: 'Photographer', license: 'CC BY', searchQuery: 'specific visible scene' });
+const word = (id, hasImage = true) => ({ id, word: `word ${id}`, definition: `The exact full meaning for ${id}.`, imageUrl: hasImage ? img(id).url : '', imageSourceUrl: hasImage ? img(id).sourceUrl : '', lastRecalledAt: '2026-10-20T12:00:00Z', recallStats: { correct: 9, attempts: 10 }, imageFeedback: { goodUrls: [], rejectedUrls: [] } });
+const patchDriveSync = (t, overrides) => {
+  const prev = Object.entries(overrides).map(([k, v]) => { const old = driveSync[k]; driveSync[k] = v; return [k, old]; });
+  t.after(() => { for (const [k, old] of prev) driveSync[k] = old; });
+};
+
+function installLibraryEditor(t, prompt, count = 2, beforePhotoResponse = null) {
+  withGlobals(t, { localStorage: makeStorage(), window: { innerWidth: 1000, innerHeight: 1000 } });
+  const item = { id: 'running', word: 'run', partOfSpeech: 'verb', definition: 'Move quickly on foot.', monthYear: 'October 2026', imageCustomConcept: prompt };
+  const patches = [], requests = [];
+  patchDriveSync(t, {
+    getActiveNotebook: () => 'October 2026 Vocabulary', getWords: () => [item], getWordsByMonthYear: () => [item], getMonthlyArchives: () => [],
+    updateWord: (id, patch) => { assert.equal(id, item.id); patches.push(patch); Object.assign(item, patch); },
+  });
+  withGlobals(t, {
+    fetch: async value => {
+      const u = new URL(value);
+      requests.push({ host: u.hostname, prompt: u.searchParams.get('q'), page: u.searchParams.get('page') });
+      if (u.hostname === 'api.openverse.org') await beforePhotoResponse?.();
+      return {
+        ok: true,
+        json: async () => (u.hostname === 'api.openverse.org' ? {
+          results: Array.from({ length: count }, (_, i) => ({
+            title: (i ? 'Running fox leaping through meadow' : 'Fox standing beside running stream in meadow') + (count > 2 ? ` frame ${i}` : ''),
+            thumbnail: `https://library-feedback.test/${encodeURIComponent(prompt)}/${i}.jpg`,
+            foreign_landing_url: `https://library-feedback.test/${encodeURIComponent(prompt)}/source/${i}`,
+            tags: [{ name: 'running' }, { name: 'fox' }], category: 'photograph',
+          })),
+        } : {}),
+      };
+    },
+  });
+  const container = new LibraryContainer();
+  renderLibraryView(container);
+  return { word: item, container, requests, patches };
+}
+
+async function finishLibrarySearch(container) {
+  for (let i = 0; i < 20; i++) { if (!container.innerHTML.includes('image-suggestion-loading')) return; await new Promise(setImmediate); }
+  assert.fail('image search did not finish');
+}
+
+test('review requires explicit decisions, applies image metadata cleanly, excludes visited/reserved photos, and handles concurrency', async () => {
+  const c1 = new ReviewContainer(), source = [word('first'), word('second', false)], saved = structuredClone(source), applied = [];
+  mountImageReview(c1, source, { onApply: rows => applied.push(rows), findImages: async () => [img('new')] });
+  await c1.click('apply'); assert.equal(applied.length, 0);
+  await c1.click('next', 0); assert.match(c1.innerHTML, /new-thumb\.jpg/);
+  await c1.click('apply'); assert.equal(applied.length, 0);
+  await c1.click('keep', 0); await c1.click('skip', 1); assert.equal(applied.length, 0);
+  await c1.click('apply'); assert.equal(applied.length, 1);
+  assert.deepEqual([applied[0][0].imageUrl, applied[0][0].imageAttribution, applied[0][0].lastRecalledAt], [img('new').url, 'Photographer', saved[0].lastRecalledAt]);
   assert.deepEqual(applied[0][0].recallStats, saved[0].recallStats);
-  assert.equal(applied[0][0].lastRecalledAt, saved[0].lastRecalledAt);
   assert.deepEqual(applied[0][0].imageFeedback, saved[0].imageFeedback);
   assert.deepEqual(applied[0][1], saved[1]);
-  applied[0][0].recallStats.correct = 0;
-  assert.deepEqual(source, saved);
-});
+  applied[0][0].recallStats.correct = 0; assert.deepEqual(source, saved);
 
-test('next image excludes visited images and other reserved URL/source identities', async () => {
-  const container = new Container();
-  const calls = [];
-  const third = image('third');
-  mountImageReview(container, [word('first'), word('second')], { findImages: async (_word, options) => {
-    calls.push(options);
-    return calls.length === 1 ? [image('second'), { ...third, sourceUrl: image('second').sourceUrl }, third] : [third, image('fourth')];
-  } });
-  await container.click('next', 0);
-  assert.ok(calls[0].excludeUrls.includes(image('first').url));
-  assert.ok(calls[0].excludeUrls.includes(image('second').url));
-  assert.ok(calls[0].excludeUrls.includes(image('second').sourceUrl));
-  assert.match(container.innerHTML, /third-thumb\.jpg/);
-  await container.click('next', 0);
-  assert.equal(calls[1].page, 2);
-  assert.ok(calls[1].excludeUrls.includes(third.url));
-  assert.match(container.innerHTML, /fourth-thumb\.jpg/);
-});
-
-test('review can prepare missing meaning prompts and preserves existing scene metadata for reuse', async () => {
-  const container = new Container();
-  const original = { ...word('scene', false), sourceDefinition: 'A formal warning of an upcoming change.', imageScenes: { scenes: ['tenant reading eviction letter beside apartment doorway'] } };
-  mountImageReview(container, [original], { findImages: async (item, options) => {
-    assert.equal(item.sourceDefinition, original.sourceDefinition);
-    assert.deepEqual(item.imageScenes, original.imageScenes);
-    assert.notEqual(options.aiScenes, false, 'older meanings without prepared prompts may generate them');
-    return [image('scene')];
-  } });
-  await container.click('next');
-  assert.match(container.innerHTML, /scene-thumb\.jpg/);
-});
-
-test('concurrent candidate results cannot reserve the same image for two meanings', async () => {
-  const container = new Container();
-  const resolvers = [];
-  const progress = [];
-  mountImageReview(container, [word('first', false), word('second', false)], {
-    findImages: () => new Promise(resolve => resolvers.push(resolve)), onProgress: state => progress.push(state)
+  const c2 = new ReviewContainer(), calls = [], third = img('third');
+  mountImageReview(c2, [word('first'), word('second')], {
+    findImages: async (_w, opts) => { calls.push(opts); return calls.length === 1 ? [img('second'), { ...third, sourceUrl: img('second').sourceUrl }, third] : [third, img('fourth')]; },
   });
-  const first = container.click('next', 0);
-  const second = container.click('next', 1);
-  resolvers[0]([image('shared')]);
-  await first;
-  resolvers[1]([image('shared')]);
-  await second;
-  assert.match(container.innerHTML, /No different image found/);
-  await container.click('keep-all');
-  assert.equal(progress.at(-1).kept, 1);
-  assert.equal(progress.at(-1).skipped, 1);
+  await c2.click('next', 0);
+  assert.ok([img('first').url, img('second').url, img('second').sourceUrl].every(u => calls[0].excludeUrls.includes(u)));
+  assert.match(c2.innerHTML, /third-thumb\.jpg/);
+  await c2.click('next', 0);
+  assert.equal(calls[1].page, 2); assert.ok(calls[1].excludeUrls.includes(third.url));
+  assert.match(c2.innerHTML, /fourth-thumb\.jpg/);
+
+  const c3 = new ReviewContainer();
+  const withScenes = { ...word('scene', false), sourceDefinition: 'A formal warning of an upcoming change.', imageScenes: { scenes: ['tenant reading eviction letter beside apartment doorway'] } };
+  mountImageReview(c3, [withScenes], { findImages: async (item, opts) => { assert.equal(item.sourceDefinition, withScenes.sourceDefinition); assert.deepEqual(item.imageScenes, withScenes.imageScenes); assert.notEqual(opts.aiScenes, false); return [img('scene')]; } });
+  await c3.click('next'); assert.match(c3.innerHTML, /scene-thumb\.jpg/);
+
+  const c4 = new ReviewContainer(), resolvers = [], progress = [];
+  mountImageReview(c4, [word('first', false), word('second', false)], { findImages: () => new Promise(r => resolvers.push(r)), onProgress: s => progress.push(s) });
+  const p0 = c4.click('next', 0), p1 = c4.click('next', 1);
+  resolvers[0]([img('shared')]); await p0; resolvers[1]([img('shared')]); await p1;
+  assert.match(c4.innerHTML, /No different image found/);
+  await c4.click('keep-all'); assert.deepEqual([progress.at(-1).kept, progress.at(-1).skipped], [1, 1]);
 });
 
-test('Keep all proposed images confirms pending images and skips missing images without overriding an explicit Skip', async () => {
-  const container = new Container();
-  const applied = [];
-  const progress = [];
-  mountImageReview(container, [word('first'), word('second', false), word('third')], { onApply: rows => applied.push(rows), onProgress: value => progress.push(value) });
-  await container.click('skip', 2);
-  await container.click('keep-all');
-  assert.equal(progress.at(-1).kept, 1);
-  assert.equal(progress.at(-1).skipped, 2);
-  assert.equal(progress.at(-1).pending, 0);
-  assert.equal(applied.length, 0);
-  await container.click('apply');
-  assert.equal(applied.length, 1);
-});
+test('keep-all, skip, cancel/destroy, search errors, HTML escaping, and inline data URLs behave safely', async () => {
+  const c1 = new ReviewContainer(), applied = [], prog = [];
+  mountImageReview(c1, [word('first'), word('second', false), word('third')], { onApply: r => applied.push(r), onProgress: v => prog.push(v) });
+  await c1.click('skip', 2); await c1.click('keep-all');
+  assert.deepEqual([prog.at(-1).kept, prog.at(-1).skipped, prog.at(-1).pending, applied.length], [1, 2, 0, 0]);
+  await c1.click('apply'); assert.equal(applied.length, 1);
 
-test('finding more preserves a chosen image, while keeping the original does not create negative labels', async () => {
-  const container = new Container();
-  let applied;
-  mountImageReview(container, [word('first')], { onApply: value => { applied = value; }, findImages: async () => [image('new')] });
-  await container.click('keep');
-  await container.click('next');
-  await container.click('apply');
-  assert.equal(applied[0].imageUrl, image('first').url);
-  await container.click('skip');
-  assert.match(container.innerHTML, /Current image kept/);
-  await container.click('apply');
-  assert.deepEqual(applied, [word('first')]);
-});
+  const c2 = new ReviewContainer(); let keepApplied;
+  mountImageReview(c2, [word('first')], { onApply: v => { keepApplied = v; }, findImages: async () => [img('new')] });
+  await c2.click('keep'); await c2.click('next'); await c2.click('apply');
+  assert.equal(keepApplied[0].imageUrl, img('first').url);
+  await c2.click('skip'); assert.match(c2.innerHTML, /Current image kept/);
+  await c2.click('apply'); assert.deepEqual(keepApplied, [word('first')]);
 
-test('Skip discards prepared proposals while preserving the real original image and new learner metadata', async () => {
-  const container = new Container();
-  const originals = [word('new', false), word('existing')];
-  const prepared = originals.map((item, index) => ({ ...item, definition: 'An improved learner explanation.', imageUrl: image(`proposal-${index}`).url, imageSourceUrl: image(`proposal-${index}`).sourceUrl }));
-  let applied;
-  mountImageReview(container, prepared, { originalWords: originals, onApply: value => { applied = value; } });
-  await container.click('skip', 0);
-  await container.click('skip', 1);
-  await container.click('keep-all');
-  await container.click('apply');
-  assert.equal(applied[0].imageUrl, '');
-  assert.equal(applied[0].imageSourceUrl, '');
-  assert.equal(applied[1].imageUrl, originals[1].imageUrl);
-  assert.equal(applied[1].imageSourceUrl, originals[1].imageSourceUrl);
-  assert.equal(applied[0].definition, prepared[0].definition);
-  assert.deepEqual(applied[0].imageFeedback, originals[0].imageFeedback);
-  assert.equal(prepared[0].imageUrl, image('proposal-0').url);
-});
+  const c3 = new ReviewContainer(), originals = [word('new', false), word('existing')];
+  const prepared = originals.map((item, i) => ({ ...item, definition: 'An improved learner explanation.', imageUrl: img(`proposal-${i}`).url, imageSourceUrl: img(`proposal-${i}`).sourceUrl }));
+  let skipApplied;
+  mountImageReview(c3, prepared, { originalWords: originals, onApply: v => { skipApplied = v; } });
+  await c3.click('skip', 0); await c3.click('skip', 1); await c3.click('keep-all'); await c3.click('apply');
+  assert.deepEqual([skipApplied[0].imageUrl, skipApplied[0].imageSourceUrl, skipApplied[1].imageUrl, skipApplied[1].imageSourceUrl, skipApplied[0].definition, prepared[0].imageUrl],
+    ['', '', originals[1].imageUrl, originals[1].imageSourceUrl, prepared[0].definition, img('proposal-0').url]);
+  assert.deepEqual(skipApplied[0].imageFeedback, originals[0].imageFeedback);
 
-test('destroy and Cancel abort active searches and ignore late results after navigation', async () => {
   for (const cancel of [false, true]) {
-    const container = new Container();
-    let resolve;
-    let signal;
-    let cancellations = 0;
-    const controller = mountImageReview(container, [word('first')], {
-      onCancel: () => cancellations++, findImages: (_word, options) => { signal = options.signal; return new Promise(done => { resolve = done; }); }
-    });
-    const pending = container.click('next');
-    if (cancel) await container.click('cancel'); else controller.destroy();
-    const markup = container.innerHTML;
+    const c = new ReviewContainer(); let resolve, signal, cancellations = 0;
+    const ctrl = mountImageReview(c, [word('first')], { onCancel: () => cancellations++, findImages: (_w, o) => { signal = o.signal; return new Promise(r => { resolve = r; }); } });
+    const pending = c.click('next');
+    if (cancel) await c.click('cancel'); else ctrl.destroy();
+    const markup = c.innerHTML;
     assert.equal(signal.aborted, true);
-    resolve([image('late')]);
-    await pending;
-    assert.equal(container.innerHTML, markup);
-    assert.equal(container.listeners.size, 0);
-    assert.equal(cancellations, cancel ? 1 : 0);
+    resolve([img('late')]); await pending;
+    assert.deepEqual([c.innerHTML, c.listeners.size, cancellations], [markup, 0, cancel ? 1 : 0]);
   }
+
+  const cErr = new ReviewContainer(); let errApplied;
+  mountImageReview(cErr, [word('first'), word('second')], { findImages: async () => { throw new Error('offline'); }, onApply: v => { errApplied = v; } });
+  await cErr.click('next', 0); assert.match(cErr.innerHTML, /Images are unavailable right now/);
+  await cErr.click('skip', 0); await cErr.click('keep', 1); await cErr.click('apply');
+  assert.equal(errApplied.length, 2);
+
+  const cEsc = new ReviewContainer();
+  mountImageReview(cEsc, [{ ...word('<script>'), definition: '<img onerror="steal()">', imageSourceUrl: 'javascript:alert(1)', imageAttribution: '<svg/onload=alert(1)>' }]);
+  assert.match(cEsc.innerHTML, /&lt;script&gt;/); assert.match(cEsc.innerHTML, /&lt;img onerror=&quot;steal\(\)&quot;&gt;/);
+  assert.doesNotMatch(cEsc.innerHTML, /href="javascript:/); assert.match(cEsc.innerHTML, /loading="eager"/);
+
+  const cData = new ReviewContainer(), dataUrl = 'data:image/webp;base64,AAAA'; let dataSaved;
+  mountImageReview(cData, [{ ...word('upload'), imageUrl: dataUrl, imageSourceUrl: dataUrl }], { onApply: r => { dataSaved = r; } });
+  assert.match(cData.innerHTML, /src="data:image\/webp;base64,AAAA"/); assert.doesNotMatch(cData.innerHTML, /href="data:/);
+  await cData.click('keep'); await cData.click('apply');
+  assert.deepEqual([dataSaved[0].imageUrl, dataSaved[0].imageSourceUrl], [dataUrl, '']);
 });
 
-test('per-card search errors do not block reviewing other rows or skipping the failed row', async () => {
-  const container = new Container();
-  let applied;
-  mountImageReview(container, [word('first'), word('second')], { findImages: async () => { throw new Error('offline'); }, onApply: value => { applied = value; } });
-  await container.click('next', 0);
-  assert.match(container.innerHTML, /Images are unavailable right now/);
-  await container.click('skip', 0);
-  await container.click('keep', 1);
-  await container.click('apply');
-  assert.equal(applied.length, 2);
-});
+test('review feedback gating, add-flow selection, auto-select, pagination, keyboard nav, visibility exposure, and warnings', async t => {
+  const feedback = [], c1 = new ReviewContainer(); let fail = true;
+  mountImageReview(c1, [word('first'), word('second')], { findImages: async () => [img('new')], onFeedback: (...a) => feedback.push(a), onApply: () => { if (fail) throw new Error('Save failed'); } });
+  await c1.click('next', 0); await c1.click('keep', 0); await c1.click('skip', 1); assert.equal(feedback.length, 0);
+  await c1.click('apply'); assert.equal(feedback.length, 0);
+  fail = false; await c1.click('apply');
+  assert.deepEqual([feedback.length, feedback[0][0].id, feedback[0][1], feedback[0][2].url], [1, 'first', 'good', img('new').url]);
+  const cCancel = new ReviewContainer();
+  mountImageReview(cCancel, [word('cancelled')], { onFeedback: (...a) => feedback.push(a) });
+  await cCancel.click('keep'); await cCancel.click('cancel'); assert.equal(feedback.length, 1);
 
-test('word text is escaped, unsafe credit links are omitted, and previews load promptly', () => {
-  const container = new Container();
-  mountImageReview(container, [{ ...word('<script>'), definition: '<img onerror="steal()">', imageSourceUrl: 'javascript:alert(1)', imageAttribution: '<svg/onload=alert(1)>' }]);
-  assert.match(container.innerHTML, /&lt;script&gt;/);
-  assert.match(container.innerHTML, /&lt;img onerror=&quot;steal\(\)&quot;&gt;/);
-  assert.doesNotMatch(container.innerHTML, /href="javascript:/);
-  assert.match(container.innerHTML, /loading="eager"/);
-});
+  const cStale = new ReviewContainer(), taughtStale = [];
+  mountImageReview(cStale, [word('stale'), word('saved')], { onApply: () => ({ appliedIds: ['saved'] }), onFeedback: i => { taughtStale.push(i.id); throw new Error('Learning unavailable'); } });
+  await cStale.click('keep-all'); await cStale.click('apply'); await Promise.resolve();
+  assert.deepEqual(taughtStale, ['saved']); assert.doesNotMatch(cStale.innerHTML, /could not be applied/);
 
-test('review preserves a saved inline raster image and omits inline source links', async () => {
-  const container = new Container();
-  const url = 'data:image/webp;base64,AAAA';
-  let saved;
-  mountImageReview(container, [{ ...word('upload'), imageUrl: url, imageSourceUrl: url }], { onApply: rows => { saved = rows; } });
-  assert.match(container.innerHTML, /src="data:image\/webp;base64,AAAA"/);
-  assert.doesNotMatch(container.innerHTML, /href="data:/);
-  await container.click('keep');
-  await container.click('apply');
-  assert.equal(saved[0].imageUrl, url);
-  assert.equal(saved[0].imageSourceUrl, '');
-});
+  const cAdd = new ReviewContainer(), opts = Array.from({ length: 6 }, (_, i) => img(`option-${i}`)), taughtAdd = []; let addSaved;
+  mountImageReview(cAdd, [{ ...word('new', false), imageCandidates: opts }], { allowSkipPending: true, onApply: r => { addSaved = r; }, findImages: () => assert.fail('Must not search'), onFeedback: (_w, action, sel) => taughtAdd.push({ action, url: sel.url }) });
+  assert.equal((cAdd.innerHTML.match(/data-image-review-action="choose"/g) || []).length, 6);
+  await cAdd.click('choose', 0, 4); await cAdd.click('apply');
+  assert.deepEqual([addSaved[0].imageUrl, Object.hasOwn(addSaved[0], 'imageCandidates'), taughtAdd], [opts[4].url, false, [{ action: 'good', url: opts[4].url }]]);
 
-test('learning receives only confirmed Keep choices after Apply succeeds, never Cancel, Next or Skip', async () => {
-  const feedback = [];
-  const container = new Container();
-  let fail = true;
-  mountImageReview(container, [word('first'), word('second')], {
-    findImages: async () => [image('new')],
-    onFeedback: (...args) => feedback.push(args),
-    onApply: () => { if (fail) throw new Error('Save failed'); }
-  });
-  await container.click('next', 0);
-  await container.click('keep', 0);
-  await container.click('skip', 1);
-  assert.equal(feedback.length, 0);
-  await container.click('apply');
-  assert.equal(feedback.length, 0);
-  fail = false;
-  await container.click('apply');
-  assert.equal(feedback.length, 1);
-  assert.equal(feedback[0][0].id, 'first');
-  assert.equal(feedback[0][1], 'good');
-  assert.equal(feedback[0][2].url, image('new').url);
-  const cancelled = new Container();
-  mountImageReview(cancelled, [word('cancelled')], { onFeedback: (...args) => feedback.push(args) });
-  await cancelled.click('keep');
-  await cancelled.click('cancel');
-  assert.equal(feedback.length, 1);
-});
+  const cSkipAll = new ReviewContainer(), orig2 = [word('one', false), word('two', false)]; let skipAllSaved;
+  mountImageReview(cSkipAll, orig2.map((w, i) => ({ ...w, imageUrl: img(`proposal${i}`).url, imageCandidates: [img(`proposal${i}`)] })), { allowSkipPending: true, originalWords: orig2, onApply: r => { skipAllSaved = r; }, onFeedback: () => assert.fail('Unselected not labels') });
+  await cSkipAll.click('apply'); assert.deepEqual(skipAllSaved.map(w => w.imageUrl), ['', '']);
 
-test('stale rows excluded by the host do not teach preferences, and learning failures do not fail saving', async () => {
-  const container = new Container();
-  const taught = [];
-  mountImageReview(container, [word('stale'), word('saved')], {
-    onApply: () => ({ appliedIds: ['saved'] }),
-    onFeedback: item => { taught.push(item.id); throw new Error('Learning unavailable'); }
-  });
-  await container.click('keep-all');
-  await container.click('apply');
-  await Promise.resolve();
-  assert.deepEqual(taught, ['saved']);
-  assert.doesNotMatch(container.innerHTML, /could not be applied/);
-});
-
-test('add flow displays six ready options, selects locally without another request, and strips transient candidates', async () => {
-  const container = new Container();
-  const options = Array.from({ length: 6 }, (_, i) => image(`option-${i}`));
-  const source = { ...word('new', false), imageCandidates: options };
-  const taught = [];
-  let saved;
-  mountImageReview(container, [source], {
-    allowSkipPending: true, onApply: rows => { saved = rows; },
-    findImages: () => assert.fail('Selecting a ready option must not search again'),
-    onFeedback: (_word, action, selected) => taught.push({ action, url: selected.url })
-  });
-  assert.equal((container.innerHTML.match(/data-image-review-action="choose"/g) || []).length, 6);
-  await container.click('choose', 0, 4);
-  await container.click('apply');
-  assert.equal(saved[0].imageUrl, options[4].url);
-  assert.equal(Object.hasOwn(saved[0], 'imageCandidates'), false);
-  assert.deepEqual(taught, [{ action: 'good', url: options[4].url }]);
-});
-
-test('add flow can save all words without per-word image approval', async () => {
-  const container = new Container();
-  const originals = [word('one', false), word('two', false)];
-  const prepared = originals.map((item, i) => ({ ...item, imageUrl: image(`proposal${i}`).url, imageCandidates: [image(`proposal${i}`)] }));
-  let saved;
-  mountImageReview(container, prepared, { allowSkipPending: true, originalWords: originals, onApply: rows => { saved = rows; }, onFeedback: () => assert.fail('Unselected suggestions are not labels') });
-  await container.click('apply');
-  assert.deepEqual(saved.map(item => item.imageUrl), ['', '']);
-});
-
-test('automatic suggestions require a clear semantic match and never self-train', async () => {
-  const { CLIP_TAG } = await import('../js/ml/clipConfig.js');
-  const { canAutoSelectImage } = await import('../js/services/imageChoicePolicy.js');
-  const best = { ...image('automatic'), ml: { model: CLIP_TAG, sense: 'exact', trainedLabels: 40, selected: .4, margin: .12, unwanted: .05, preference: .96, score: .5 } };
-  const runnerUp = { ...image('runnerup'), ml: { ...best.ml, score: .4 } };
+  const best = { ...img('automatic'), ml: { model: CLIP_TAG, sense: 'exact', trainedLabels: 40, selected: 0.4, margin: 0.12, unwanted: 0.05, preference: 0.96, score: 0.5 } };
+  const runnerUp = { ...img('runnerup'), ml: { ...best.ml, score: 0.4 } };
   assert.equal(canAutoSelectImage([best, runnerUp]), true);
-  for (const patch of [{ margin: -.1 }, { unwanted: .3 }, { selected: .1 }, { score: .42 }]) {
-    assert.equal(canAutoSelectImage([{ ...best, ml: { ...best.ml, ...patch } }, runnerUp]), false);
-  }
-  assert.equal(canAutoSelectImage([{ ...best, ml: { ...best.ml, trainedLabels: 0, preference: .5 } }, runnerUp]), true);
+  for (const patch of [{ margin: -0.1 }, { unwanted: 0.3 }, { selected: 0.1 }, { score: 0.42 }]) assert.equal(canAutoSelectImage([{ ...best, ml: { ...best.ml, ...patch } }, runnerUp]), false);
+  assert.equal(canAutoSelectImage([{ ...best, ml: { ...best.ml, trainedLabels: 0, preference: 0.5 } }, runnerUp]), true);
   assert.equal(canAutoSelectImage([best]), false);
-  assert.equal(canAutoSelectImage([best, runnerUp, { ...runnerUp, ml: { ...runnerUp.ml, score: .49 } }]), false);
+  assert.equal(canAutoSelectImage([best, runnerUp, { ...runnerUp, ml: { ...runnerUp.ml, score: 0.49 } }]), false);
   assert.equal(canAutoSelectImage([{ ...best, ml: { ...best.ml, contrast: null, margin: 0 } }, runnerUp]), true);
-  const container = new Container();
-  let saved;
-  mountImageReview(container, [{ ...word('automatic', false), imageCandidates: [best, runnerUp] }], { onApply: rows => { saved = rows; }, onFeedback: () => assert.fail('Automatic choices are not human labels') });
-  await container.click('apply');
-  assert.equal(saved[0].imageUrl, best.url);
-});
+  const cAuto = new ReviewContainer(); let autoSaved;
+  mountImageReview(cAuto, [{ ...word('automatic', false), imageCandidates: [best, runnerUp] }], { onApply: r => { autoSaved = r; }, onFeedback: () => assert.fail('Auto choices not labels') });
+  await cAuto.click('apply'); assert.equal(autoSaved[0].imageUrl, best.url);
 
+  const cDefer = new ReviewContainer(); let deferCtx;
+  mountImageReview(cDefer, [word('deferred', false)], { findImages: async () => [img('chosen')], onApply: (_r, ctx) => { deferCtx = ctx; }, onFeedback: () => {} });
+  await cDefer.click('next'); await cDefer.click('keep'); await cDefer.click('apply');
+  assert.deepEqual(deferCtx.feedback.map(l => [l.action, l.image.url]), [['good', img('chosen').url]]);
 
-test('review hands explicit labels to a save host without teaching before that host persists', async () => {
-  const container = new Container();
-  let context;
-  mountImageReview(container, [word('deferred', false)], {
-    findImages: async () => [image('chosen')],
-    onApply: (_rows, value) => { context = value; },
-    onFeedback: () => {} // The Add host replays these only after addWords succeeds.
-  });
-  await container.click('next');
-  await container.click('keep');
-  await container.click('apply');
-  assert.deepEqual(context.feedback.map(label => [label.action, label.image.url]), [['good', image('chosen').url]]);
-});
+  const cSingle = new ReviewContainer(), origSingle = word('single', false); let singleSaved;
+  mountImageReview(cSingle, [{ ...origSingle, imageCandidates: [img('one'), img('two')] }], { allowSkipPending: true, originalWords: [origSingle], onApply: r => { singleSaved = r; }, onFeedback: () => assert.fail('No label on skip') });
+  assert.doesNotMatch(cSingle.innerHTML, />Skip<|Keep all proposed/);
+  await cSingle.click('choose', 0, 1); await cSingle.click('skip');
+  assert.deepEqual([singleSaved[0].word, singleSaved[0].definition, singleSaved[0].imageUrl], [origSingle.word, origSingle.definition, '']);
 
+  const cMany = new ReviewContainer();
+  mountImageReview(cMany, [{ ...word('many', false), imageCandidates: Array.from({ length: 12 }, (_, i) => img(`option-${i}`)) }], { findImages: () => assert.fail('Local batch') });
+  assert.equal((cMany.innerHTML.match(/data-image-review-action="choose"/g) || []).length, 9);
+  await cMany.click('next');
+  assert.equal((cMany.innerHTML.match(/data-image-review-action="choose"/g) || []).length, 12);
+  assert.doesNotMatch(cMany.innerHTML, /image-review__preview|max-height:62vh/);
 
-test('Save without image saves a new single word immediately, with no label or extra Apply step', async () => {
-  const container = new Container();
-  const original = word('single', false);
-  let saved;
-  mountImageReview(container, [{ ...original, imageCandidates: [image('one'), image('two')] }], {
-    allowSkipPending: true, originalWords: [original], onApply: rows => { saved = rows; },
-    onFeedback: () => assert.fail('Saving without a photo is not a training label')
-  });
-  assert.doesNotMatch(container.innerHTML, />Skip<|Keep all proposed/);
-  await container.click('choose', 0, 1);
-  await container.click('skip');
-  assert.equal(saved[0].word, original.word);
-  assert.equal(saved[0].definition, original.definition);
-  assert.equal(saved[0].imageUrl, '');
-});
+  const cWait = new ReviewContainer(); let finishWait, waitSig, waitSaved;
+  mountImageReview(cWait, [word('waiting', false)], { allowSkipPending: true, findImages: (_w, o) => { waitSig = o.signal; return new Promise(r => { finishWait = r; }); }, onApply: r => { waitSaved = r; }, onFeedback: () => assert.fail('No feedback') });
+  const pWait = cWait.click('next'); await cWait.click('skip');
+  assert.deepEqual([waitSaved[0].imageUrl, waitSig.aborted], ['', true]);
+  finishWait([img('late')]); await pWait; assert.equal(waitSaved[0].imageUrl, '');
 
-test('the gallery reveals older larger batches locally, nine choices at a time', async () => {
-  const container = new Container();
-  mountImageReview(container, [{ ...word('many', false), imageCandidates: Array.from({ length: 12 }, (_, i) => image('option-'+i)) }], {
-    findImages: () => assert.fail('Already fetched choices need no network request')
-  });
-  assert.equal((container.innerHTML.match(/data-image-review-action="choose"/g) || []).length, 9);
-  await container.click('next');
-  assert.equal((container.innerHTML.match(/data-image-review-action="choose"/g) || []).length, 12);
-  assert.doesNotMatch(container.innerHTML, /image-review__preview|max-height:62vh/);
-});
+  const cKey = new ReviewContainer(); let keySaved, prevented = false;
+  mountImageReview(cKey, [{ ...word('keyboard', false), imageCandidates: [img('a'), img('b'), img('c')] }], { onApply: r => { keySaved = r; }, findImages: () => assert.fail('Local'), onFeedback: () => {} });
+  cKey.keyHandler({ key: 'ArrowRight', preventDefault: () => { prevented = true; }, target: { closest: () => ({ dataset: { imageReviewIndex: '0', imageReviewCandidate: '0' } }) } });
+  assert.deepEqual([prevented, (cKey.innerHTML.match(/aria-checked="true"/g) || []).length], [true, 1]);
+  await cKey.click('apply'); assert.equal(keySaved[0].imageUrl, img('b').url);
 
-test('single word can be saved without an image while a slow search is still pending', async () => {
-  const container = new Container();
-  let finishSearch;
-  let signal;
-  let saved;
-  mountImageReview(container, [word('waiting', false)], {
-    allowSkipPending:true, findImages: (_word, options) => { signal=options.signal; return new Promise(resolve=>{finishSearch=resolve;}); },
-    onApply: rows=>{saved=rows;}, onFeedback:()=>assert.fail('No feedback for skipped search')
-  });
-  const pending=container.click('next');
-  await container.click('skip');
-  assert.equal(saved[0].imageUrl,'');
-  assert.equal(signal.aborted,true);
-  finishSearch([image('late')]);
-  await pending;
-  assert.equal(saved[0].imageUrl,'');
-});
+  const cEnd = new ReviewContainer();
+  mountImageReview(cEnd, [{ ...word('keyboard-pages', false), imageCandidates: Array.from({ length: 12 }, (_, i) => img(`key-${i}`)) }], { findImages: () => assert.fail('Local') });
+  assert.doesNotMatch(cEnd.innerHTML, /key-11-thumb/);
+  cEnd.keyHandler({ key: 'End', preventDefault() {}, target: { closest: () => ({ dataset: { imageReviewIndex: '0', imageReviewCandidate: '0' } }) } });
+  assert.match(cEnd.innerHTML, /aria-checked="true"[^>]*data-image-review-candidate="11"/); assert.match(cEnd.innerHTML, /key-11-thumb/);
 
-
-test('gallery arrow keys choose one option at a time and wrap without a network search', async () => {
-  const container = new Container();
-  let saved;
-  mountImageReview(container, [{ ...word('keyboard', false), imageCandidates: [image('a'),image('b'),image('c')] }], {
-    onApply:rows=>{saved=rows;}, findImages:()=>assert.fail('Keyboard selection should be local'), onFeedback:()=>{}
-  });
-  let prevented=false;
-  container.keyHandler({ key:'ArrowRight', preventDefault:()=>{prevented=true;}, target:{closest:()=>({dataset:{imageReviewIndex:'0',imageReviewCandidate:'0'}})} });
-  assert.equal(prevented,true);
-  assert.equal((container.innerHTML.match(/aria-checked="true"/g)||[]).length,1);
-  await container.click('apply');
-  assert.equal(saved[0].imageUrl,image('b').url);
-});
-
-test('keyboard navigation reveals a selected choice beyond the first nine', () => {
-  const container = new Container();
-  mountImageReview(container, [{ ...word('keyboard-pages', false), imageCandidates: Array.from({ length: 12 }, (_, i) => image(`key-${i}`)) }], {
-    findImages: () => assert.fail('Keyboard selection should be local')
-  });
-  assert.doesNotMatch(container.innerHTML, /key-11-thumb/);
-  container.keyHandler({ key: 'End', preventDefault() {}, target: { closest: () => ({ dataset: { imageReviewIndex: '0', imageReviewCandidate: '0' } }) } });
-  assert.match(container.innerHTML, /aria-checked="true"[^>]*data-image-review-candidate="11"/);
-  assert.match(container.innerHTML, /key-11-thumb/);
-});
-
-function visiblePhotos(container, context, specs) {
-  const before = { width: globalThis.innerWidth, height: globalThis.innerHeight };
-  globalThis.innerWidth = 800; globalThis.innerHeight = 600;
-  context.after(() => {
-    if (before.width == null) delete globalThis.innerWidth; else globalThis.innerWidth = before.width;
-    if (before.height == null) delete globalThis.innerHeight; else globalThis.innerHeight = before.height;
-  });
-  container.querySelectorAll = () => specs.map(({ index, top = 50, loaded = true }) => ({
-    complete: loaded, naturalWidth: loaded ? 400 : 0,
-    getBoundingClientRect: () => ({ top, bottom: top + 100, left: 50, right: 250, width: 200, height: 100 }),
-    closest: () => ({ dataset: { imageReviewCandidate: String(index) } })
+  withGlobals(t, { innerWidth: 800, innerHeight: 600 });
+  const cExp = new ReviewContainer(), photos = Array.from({ length: 6 }, (_, i) => img(`exposure-${i}`)), expTaught = []; let expSaved;
+  cExp.querySelectorAll = () => [{ index: 0 }, { index: 1 }, { index: 2, loaded: false }, { index: 3, top: 700 }, { index: 4, top: 570 }].map(({ index, top = 50, loaded = true }) => ({
+    complete: loaded, naturalWidth: loaded ? 400 : 0, getBoundingClientRect: () => ({ top, bottom: top + 100, left: 50, right: 250, width: 200, height: 100 }),
+    closest: () => ({ dataset: { imageReviewCandidate: String(index) } }),
   }));
-}
+  mountImageReview(cExp, [{ ...word('exposure', false), imageCandidates: photos }], { onApply: r => { expSaved = r; }, onFeedback: (...a) => expTaught.push(a) });
+  await cExp.click('choose', 0, 0); assert.equal(expTaught.length, 0);
+  await cExp.click('apply');
+  assert.deepEqual(expTaught.map(a => [a[1], a[2].url]), [['good', photos[0].url], ['less-preferred', photos[1].url]]);
+  assert.deepEqual([expTaught[1][3].preferredImage.url, expSaved[0].imageFeedback.rejectedUrls], [photos[0].url, []]);
 
-test('ordinary saved choices learn relative preferences only from visible loaded alternatives', async context => {
-  const container = new Container();
-  const photos = Array.from({ length: 6 }, (_, i) => image(`exposure-${i}`));
-  const taught = [];
-  visiblePhotos(container, context, [{ index: 0 }, { index: 1 }, { index: 2, loaded: false }, { index: 3, top: 700 }, { index: 4, top: 570 }]);
-  let saved;
-  mountImageReview(container, [{ ...word('exposure', false), imageCandidates: photos }], {
-    onApply: rows => { saved = rows; }, onFeedback: (...args) => taught.push(args)
+  const cUi = new ReviewContainer();
+  mountImageReview(cUi, [{ ...word('simple', false), imageCandidates: [img('one'), img('two')] }]);
+  assert.doesNotMatch(cUi.innerHTML, /training|model|labels|parameters|Learning your taste|Compare two|fit meaning|rated examples|confidence|certainty/i);
+  assert.match(cUi.innerHTML, /Choose an image/); assert.match(cUi.innerHTML, /Find more/);
+
+  const cPages = new ReviewContainer(), pageReqs = []; let pageCalls = 0;
+  mountImageReview(cPages, [{ ...word('pages', false), imageCandidates: Array.from({ length: 9 }, (_, i) => img(`first-${i}`)) }], {
+    findImages: async (_w, o) => { pageReqs.push(o); pageCalls++; return Array.from({ length: 9 }, (_, i) => img(`page-${pageCalls}-${i}`)); },
   });
-  await container.click('choose', 0, 0);
-  assert.equal(taught.length, 0);
-  await container.click('apply');
-  assert.deepEqual(taught.map(args => [args[1], args[2].url]), [['good', photos[0].url], ['less-preferred', photos[1].url]]);
-  assert.equal(taught[1][3].preferredImage.url, photos[0].url);
-  assert.deepEqual(saved[0].imageFeedback.rejectedUrls, []);
+  const countChoices = () => (cPages.innerHTML.match(/data-image-review-action="choose"/g) || []).length;
+  assert.deepEqual([countChoices(), pageCalls], [9, 0]);
+  await cPages.click('next');
+  assert.deepEqual([countChoices(), pageCalls, pageReqs[0].limit, pageReqs[0].page], [18, 1, 9, 2]);
+  assert.ok(pageReqs[0].excludeUrls.includes(img('first-8').url)); assert.match(cPages.innerHTML, /page-1-8-thumb/);
+
+  const cWarn = new ReviewContainer();
+  mountImageReview(cWarn, [{ ...word('warning', false), imageCandidates: [{ ...img('uncertain'), ml: { uncertain: true } }, { ...img('below'), ml: { belowThreshold: true } }, { ...img('confident'), ml: { uncertain: false, belowThreshold: false } }, img('unscored')] }]);
+  assert.equal((cWarn.innerHTML.match(/class="image-match-warning"/g) || []).length, 2);
+  assert.match(cWarn.innerHTML, /Choose image 1 for word warning — uncertain match/);
+  assert.match(cWarn.innerHTML, /Choose image 2 for word warning — uncertain match/);
+  assert.match(cWarn.innerHTML, /Choose image 3 for word warning"/);
+  assert.match(cWarn.innerHTML, /role="img" aria-label="Uncertain match — check that this image fits the meaning\."/);
+  assert.match(cWarn.innerHTML, /image-review__choice-label"><span class="image-match-warning"/);
+  assert.match(cWarn.innerHTML, /fa-triangle-exclamation/);
+
+  const cUnchecked = new ReviewContainer();
+  mountImageReview(cUnchecked, [{ ...word('not-checked', false), imageCandidates: [{ ...img('not-checked'), ml: { screening: 'not-scored', uncertain: true, belowThreshold: false } }] }]);
+  assert.match(cUnchecked.innerHTML, /Image matching could not finish\. These suggestions have not been checked\./);
+  assert.match(cUnchecked.innerHTML, /Choose image 1 for word not-checked — not checked/);
+  assert.match(cUnchecked.innerHTML, /Not checked — image matching could not finish/);
+  assert.doesNotMatch(cUnchecked.innerHTML, /No images passed the match threshold/);
 });
 
-test('the normal picker contains only image choices and useful save/search controls', () => {
-  const container = new Container();
-  mountImageReview(container, [{ ...word('simple', false), imageCandidates: [image('one'), image('two')] }]);
-  assert.doesNotMatch(container.innerHTML, /training|model|labels|parameters|Learning your taste|Compare two|fit meaning|rated examples|confidence|certainty/i);
-  assert.match(container.innerHTML, /Choose an image/);
-  assert.match(container.innerHTML, /Find more/);
+test('library image helpers group words, detect reuse, cycle concepts, filter exclusions, and replay review patches', () => {
+  assert.deepEqual([...reusedImageUrls([{ id: '1', imageUrl: 'https://images.example/shared.jpg' }, { id: '2', imageUrl: 'https://images.example/shared.jpg' }, { id: '3', imageUrl: 'https://images.example/unique.jpg' }, { id: '4', imageUrl: '' }])], ['https://images.example/shared.jpg']);
+  const groups = groupWordCards([{ id: 'bank-finance', word: 'Bank', definition: 'A financial institution.' }, { id: 'bank-river', word: 'bank', definition: 'Land beside a river.' }, { id: 'steady', word: 'steady', definition: 'Firmly fixed.' }]);
+  assert.equal(groups.length, 2); assert.deepEqual(groups[0].meanings.map(m => m.id), ['bank-finance', 'bank-river']);
+
+  const q = 'worker pulling two joined metal pieces apart';
+  assert.deepEqual(activeImageSearchQueries(q), [q]); assert.deepEqual(activeImageSearchQueries(q), activeImageSearchQueries(q));
+  const scenes = ['first visible scene', 'second visible scene', 'third visible scene'];
+  const s2 = nextImageSuggestionState(scenes, scenes[0], 1), s3 = nextImageSuggestionState(scenes, s2.concept, s2.page), np = nextImageSuggestionState(scenes, s3.concept, s3.page);
+  assert.deepEqual([s2, s3, np, nextImageSuggestionState([], 'custom scene', 2)], [
+    { concept: scenes[1], page: 1, index: 1 }, { concept: scenes[2], page: 1, index: 2 }, { concept: scenes[0], page: 2, index: 0 }, { concept: 'custom scene', page: 3, index: -1 },
+  ]);
+
+  assert.deepEqual(imageUrlsUsedByOtherWords([{ id: 'current', imageUrl: 'https://images.example/current.jpg', imageSourceUrl: 'https://source.example/current' }, { id: 'other', imageUrl: 'https://images.example/other.jpg', imageSourceUrl: 'https://source.example/other' }], 'current'), ['https://images.example/other.jpg', 'https://source.example/other']);
+  const cur = { url: 'https://images.example/current.jpg', sourceUrl: 'https://source.example/current', isCurrent: true };
+  assert.deepEqual(activeImageResultCandidates(cur, [{ url: cur.url, sourceUrl: cur.sourceUrl }, { url: 'https://images.example/new.jpg', sourceUrl: 'https://source.example/new' }]), [{ url: 'https://images.example/new.jpg', sourceUrl: 'https://source.example/new' }]);
+
+  const rej = { url: 'https://photos.test/standing-small.jpg', sourceUrl: 'https://photos.test/standing', searchQuery: 'running fox' };
+  const running = { url: 'https://photos.test/running.jpg', sourceUrl: 'https://photos.test/running', searchQuery: rej.searchQuery };
+  assert.deepEqual(remainingImageCandidates([rej, { ...rej, url: 'https://photos.test/standing-large.jpg' }, running], rej), [running]);
+
+  const latest = { id: 'fox', word: 'run', definition: 'Move quickly on foot.', imageFeedback: { rejectedUrls: ['https://photos.test/synced-wrong.jpg'], preferredConcepts: ['running fox'], goodUrls: [] } };
+  const reviewed = { ...latest, imageUrl: 'https://photos.test/chosen.jpg', imageFeedback: { rejectedUrls: [] } };
+  const wrong = { url: 'https://photos.test/standing.jpg' };
+  const patch = reviewedImagePatch(latest, reviewed, [{ word: latest, action: 'wrong', image: wrong }, { word: latest, action: 'less-preferred', image: { url: 'https://photos.test/also-valid.jpg' } }, { word: { id: 'other' }, action: 'wrong', image: { url: 'https://photos.test/other-meaning.jpg' } }]);
+  assert.deepEqual([patch.imageFeedback.rejectedUrls, patch.imageFeedback.preferredConcepts, patch.imageUrl, Object.hasOwn(reviewedImagePatch(latest, reviewed), 'imageFeedback')],
+    [[wrong.url, 'https://photos.test/synced-wrong.jpg'], ['running fox'], reviewed.imageUrl, false]);
 });
 
+test('library editor handles wrong-meaning rejection, refill, saved-photo removal, sync races, multi-scene prompts, and merged senses', async t => {
+  const e1 = installLibraryEditor(t, 'running fox rejection gallery');
+  e1.container.click('[data-edit-word]'); await finishLibrarySearch(e1.container);
+  e1.container.click('#refresh-library-images'); await finishLibrarySearch(e1.container);
+  assert.match(e1.container.innerHTML, /Searching: “running fox rejection gallery” · page 2/);
+  e1.container.click('[data-library-image]');
+  const selUrl = e1.container.innerHTML.match(/class="selected-image-preview"><img src="([^"]+)"/)[1], before1 = e1.requests.length;
+  e1.container.click('#image-wrong');
+  assert.equal(e1.requests.length, before1);
+  assert.match(e1.container.innerHTML, /Searching: “running fox rejection gallery” · page 2/);
+  assert.equal(e1.container.querySelectorAll('[data-library-image]').length, 1);
+  assert.doesNotMatch(e1.container.innerHTML, new RegExp(selUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.deepEqual([e1.word.imageFeedback.rejectedUrls, e1.word.imageFeedback.preferredConcepts], [[selUrl, selUrl.replace('/0.jpg', '/source/0')], []]);
 
-test('review requests small pages and excludes previously shown images', async () => {
-  const container = new Container(); let calls = 0; const requests = [];
-  mountImageReview(container, [{ ...word('pages', false), imageCandidates: Array.from({length:9},(_,i)=>image(`first-${i}`)) }], {
-    findImages: async (_word, options) => { requests.push(options); calls++; return Array.from({length:9},(_,i)=>image(`page-${calls}-${i}`)); }
+  const e2 = installLibraryEditor(t, 'running fox rejection refill', 1);
+  e2.container.click('[data-edit-word]'); await finishLibrarySearch(e2.container);
+  e2.container.click('#refresh-library-images'); await finishLibrarySearch(e2.container);
+  e2.container.click('[data-library-image]'); e2.container.click('#image-wrong'); await finishLibrarySearch(e2.container);
+  assert.match(e2.container.innerHTML, /Searching: “running fox rejection refill” · page 2/);
+  assert.equal(e2.container.querySelectorAll('[data-library-image]').length, 0);
+  assert.match(e2.container.innerHTML, /No images matched this custom interpretation/);
+
+  const prompt3 = 'running fox rejection saved photo', e3 = installLibraryEditor(t, prompt3);
+  e3.word.imageUrl = `https://library-feedback.test/${encodeURIComponent(prompt3)}/0.jpg`;
+  e3.word.imageSourceUrl = `https://library-feedback.test/${encodeURIComponent(prompt3)}/source/0`;
+  const savedUrl = e3.word.imageUrl;
+  e3.container.click('[data-edit-word]'); await finishLibrarySearch(e3.container);
+  assert.equal(e3.container.querySelectorAll('[data-library-image]').length, 1);
+  const before3 = e3.requests.length; e3.container.click('#image-wrong');
+  assert.deepEqual([e3.requests.length, e3.word.imageUrl, e3.word.imageFeedback.rejectedUrls.includes(savedUrl), e3.container.querySelectorAll('[data-library-image]').length], [before3, '', true, 1]);
+  assert.match(e3.container.innerHTML, /Searching: “running fox rejection saved photo” · page 1/);
+  assert.match(e3.container.innerHTML, /Running fox leaping through meadow/);
+
+  const e4 = installLibraryEditor(t, 'running fox changed sense');
+  e4.container.click('[data-edit-word]'); await finishLibrarySearch(e4.container);
+  e4.container.click('[data-library-image]'); e4.word.definition = 'Manage and operate a business.';
+  const before4 = e4.patches.length; e4.container.click('#image-wrong');
+  assert.deepEqual([e4.patches.length, e4.word.imageFeedback], [before4, undefined]);
+  assert.match(e4.container.querySelector('#library-edit-message').textContent, /Save the intended meaning before hiding/);
+
+  let finishPending; const pendingRes = new Promise(r => { finishPending = r; });
+  const e5 = installLibraryEditor(t, 'running fox pending sync meaning', 2, () => pendingRes);
+  e5.container.click('[data-edit-word]');
+  for (let i = 0; i < 20 && !e5.requests.some(r => r.host === 'api.openverse.org'); i++) await new Promise(setImmediate);
+  assert.ok(e5.requests.some(r => r.host === 'api.openverse.org')); assert.match(e5.container.innerHTML, /image-suggestion-loading/);
+  e5.word.definition = 'Manage and operate a business.'; finishPending(); await finishLibrarySearch(e5.container);
+  assert.deepEqual([e5.container.querySelectorAll('[data-library-image]').length, e5.word.imageFeedback], [0, undefined]);
+  assert.doesNotMatch(e5.container.innerHTML, /Running fox leaping through meadow|Fox standing beside running stream/);
+  assert.match(e5.container.innerHTML, /meaning changed/i);
+
+  const e6 = installLibraryEditor(t, 'running fox pending scene meaning');
+  e6.container.click('[data-edit-word]'); e6.word.definition = 'Manage and operate a business.';
+  await finishLibrarySearch(e6.container);
+  assert.deepEqual([e6.requests, e6.container.querySelectorAll('[data-library-image]').length], [[], 0]);
+  assert.match(e6.container.innerHTML, /meaning changed/i);
+
+  const e7 = installLibraryEditor(t, 'fox running pagination trial', 30);
+  await e7.container.click('[data-edit-word]'); await finishLibrarySearch(e7.container);
+  const count7 = () => (e7.container.innerHTML.match(/data-library-image="/g) || []).length;
+  assert.equal(count7(), 3); const before7 = e7.requests.length;
+  await e7.container.click('#refresh-library-images'); await finishLibrarySearch(e7.container);
+  assert.ok(e7.requests.length > before7); assert.equal(count7(), 6);
+
+  const e8 = installLibraryEditor(t, '');
+  globalThis.localStorage.setItem('keepvocab_gemini_live_key_v1', 'synthetic-library-scene-key');
+  globalThis.localStorage.setItem('keepvocab_image_candidate_budget', '9');
+  Object.assign(e8.word, { word: 'conquest', definition: 'A victory gained through force.', partOfSpeech: 'noun' });
+  e8.word.imageScenes = { version: 1, generatorVersion: '5', source: 'gemini', fingerprint: imageSenseFingerprint(e8.word), generatedAt: new Date().toISOString(), scenes: ['soldier planting a flag on a captured ridge', 'troops entering a fortified city after battle', 'army raising a banner over a captured fortress'] };
+  const queries = [];
+  withGlobals(t, {
+    fetch: async val => {
+      const u = new URL(val), q = u.searchParams.get('q');
+      if (u.hostname !== 'api.openverse.org') return { ok: true, json: async () => ({}) };
+      queries.push(q);
+      return { ok: true, json: async () => ({ results: Array.from({ length: 15 }, (_, i) => ({ title: `${q} frame ${i}`, thumbnail: `https://all-scenes.test/${encodeURIComponent(q)}/${i}.jpg`, foreign_landing_url: `https://all-scenes.test/source/${encodeURIComponent(q)}/${i}` })) }) };
+    },
   });
-  const count = () => (container.innerHTML.match(/data-image-review-action="choose"/g)||[]).length;
-  assert.equal(count(),9); assert.equal(calls,0);
-  await container.click('next'); assert.equal(count(),18); assert.equal(calls,1);
-  assert.equal(requests[0].limit,9); assert.equal(requests[0].page,2);
-  assert.ok(requests[0].excludeUrls.includes(image('first-8').url));
-  assert.match(container.innerHTML,/page-1-8-thumb/);
+  await e8.container.click('[data-edit-word]'); await finishLibrarySearch(e8.container);
+  assert.equal(new Set(queries).size, 3); assert.match(e8.container.innerHTML, /Results from all search prompts/);
+  assert.equal((e8.container.innerHTML.match(/data-library-image="/g) || []).length, 9);
+  await e8.container.click('[data-image-concept]', 1); await finishLibrarySearch(e8.container);
+  assert.equal((e8.container.innerHTML.match(/data-library-image="/g) || []).length, 3);
+  await e8.container.click('[data-image-concept]', 0); await finishLibrarySearch(e8.container);
+  assert.match(e8.container.innerHTML, /Results from all search prompts/);
+  assert.equal((e8.container.innerHTML.match(/data-library-image="/g) || []).length, 9);
+
+  const e9 = installLibraryEditor(t, 'a runner');
+  e9.word.groupedSenses = [{ id: 'a', partOfSpeech: 'verb', definition: 'Move quickly on foot.' }, { id: 'b', partOfSpeech: 'verb', definition: 'Move at a fast pace on foot.' }];
+  renderLibraryView(e9.container);
+  assert.deepEqual([e9.container.innerHTML.includes('data-edit-word="running"'), e9.container.innerHTML.includes('data-unmerge-meaning'), e9.container.innerHTML.includes('Unmerge')], [true, false, false]);
 });
 
-test('uncertain and below-threshold photos have accessible warning marks while confident and unscored photos do not', () => {
- const container = new Container();
- const candidates = [
-  {...image('uncertain'),ml:{uncertain:true}},
-  {...image('below'),ml:{belowThreshold:true}},
-  {...image('confident'),ml:{uncertain:false,belowThreshold:false}},
-  image('unscored')
- ];
- mountImageReview(container,[{...word('warning',false),imageCandidates:candidates}]);
- assert.equal((container.innerHTML.match(/class="image-match-warning"/g)||[]).length,2);
- assert.match(container.innerHTML,/Choose image 1 for word warning — uncertain match/);
- assert.match(container.innerHTML,/Choose image 2 for word warning — uncertain match/);
- assert.match(container.innerHTML,/Choose image 3 for word warning"/);
- assert.match(container.innerHTML,/role="img" aria-label="Uncertain match — check that this image fits the meaning\."/);
- assert.match(container.innerHTML,/image-review__choice-label"><span class="image-match-warning"/);
- assert.match(container.innerHTML,/fa-triangle-exclamation/);
-});
-
-test('a failed scoring run is described as not checked rather than as a model rejection',()=>{
- const container=new Container();
- mountImageReview(container,[{...word('not-checked',false),imageCandidates:[{...image('not-checked'),ml:{screening:'not-scored',uncertain:true,belowThreshold:false}}]}]);
- assert.match(container.innerHTML,/Image matching could not finish\. These suggestions have not been checked\./);
- assert.match(container.innerHTML,/Choose image 1 for word not-checked — not checked/);
- assert.match(container.innerHTML,/Not checked — image matching could not finish/);
- assert.doesNotMatch(container.innerHTML,/No images passed the match threshold/);
+test('Visual Match starts with saved data images without searching for replacements', async t => {
+  let words = ['jump', 'run'].map((w, i) => ({
+    id: `inline-${i}`, word: w, definition: i ? 'Move quickly on foot.' : 'Push off the ground into the air.', monthYear: 'November 2026',
+    imageUrl: `data:image/webp;base64,${i ? 'AQID' : 'AAAA'}`, imageSourceUrl: '', imageAttribution: 'Uploaded image',
+    createdAt: '2026-11-01T00:00:00.000Z', nextReviewDate: '2026-11-01T00:00:00.000Z',
+  }));
+  let settings = {}, searches = 0;
+  patchDriveSync(t, { getActiveNotebook: () => 'November 2026 Vocabulary', getWordsByMonthYear: () => words, getWords: () => words, getSettings: () => settings, updateSettings: p => { settings = { ...settings, ...p }; }, saveWords: v => { words = v; } });
+  withGlobals(t, { window: { location: { hash: '#visual' } }, fetch: async () => { searches++; throw new Error('Image search must not run for saved cues.'); } });
+  const container = { innerHTML: '', querySelector: () => ({ addEventListener() {} }), querySelectorAll: () => [] };
+  await renderVisualMatchMode(container);
+  assert.match(container.innerHTML, /Which word best matches this image/);
+  assert.match(container.innerHTML, /src="data:image\/webp;base64,/);
+  assert.doesNotMatch(container.innerHTML, /Preparing visual cues|href="data:/);
+  assert.equal(searches, 0);
 });

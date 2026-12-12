@@ -4,11 +4,7 @@ contextBridge.exposeInMainWorld('keepVocabDesktop', Object.freeze({
   modelStorage: args => ipcRenderer.invoke('keepvocab:model-storage', args),
   checkForUpdates: () => ipcRenderer.invoke('keepvocab:check-update'),
   installUpdate: () => ipcRenderer.invoke('keepvocab:install-update'),
-  onUpdateProgress: callback => {
-    const listener = (_event, progress) => callback(progress);
-    ipcRenderer.on('keepvocab:update-progress', listener);
-    return () => ipcRenderer.removeListener('keepvocab:update-progress', listener);
-  },
+  onUpdateProgress: cb => { const l = (_e, p) => cb(p); ipcRenderer.on('keepvocab:update-progress', l); return () => ipcRenderer.removeListener('keepvocab:update-progress', l); },
   requestMicrophoneAccess: () => ipcRenderer.invoke('keepvocab:request-microphone-access'),
-  prepareDriveConsent: () => ipcRenderer.invoke('keepvocab:prepare-drive-consent'),
+  prepareDriveConsent: () => ipcRenderer.invoke('keepvocab:prepare-drive-consent')
 }));

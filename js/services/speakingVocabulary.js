@@ -4,112 +4,56 @@ import { selectModeWords } from './wordSelection.js?v=18908';
 import { getSpeakingContextProfile } from './speakingPhrases.js?v=18908';
 
 const STOP_WORDS = new Set('a an and are as at be been being by can could did do does for from had has have he her hers him his how i if in into is it its may me might my of on or our ours she should so than that the their theirs them they this those to too us was we were what when where which who why will with would you your yours'.split(' '));
-
-function tokenStem(value) {
-  return String(value || '').toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N}-]+/gu, ' ').trim().split(/\s+/)
-    .filter(token => token.length > 2 && !STOP_WORDS.has(token))
-    .map(token => token.replace(/(?:ing|edly|ed|es|s)$/i, match => token.length - match.length >= 4 ? '' : match));
-}
-
-function lessonContextTokens(lesson) {
-  const context = getSpeakingContextProfile(lesson);
-  return new Set(tokenStem([
-    context.vocabularyTerms,
-    lesson?.title,
-    lesson?.goal,
-    lesson?.learnerRole,
-    lesson?.coachRole,
-    ...(lesson?.coachQuestions || []),
-    lesson?.scenarioTwist,
-  ].join(' ')));
-}
+const tokenStem = v => String(v || '').toLowerCase().replace(/[’']/g, '').replace(/[^\p{L}\p{N}-]+/gu, ' ').trim().split(/\s+/)
+  .filter(t => t.length > 2 && !STOP_WORDS.has(t)).map(t => t.replace(/(?:ing|edly|ed|es|s)$/i, m => (t.length - m.length >= 4 ? '' : m)));
 
 export function speakingContextRelevance(word, lesson) {
   if (!lesson) return 1;
-  const contextTokens = lessonContextTokens(lesson);
-  const headwordTokens = new Set(tokenStem(word?.word));
-  const meaningTokens = new Set(tokenStem([word?.definition, word?.example].join(' ')));
-  let headwordOverlap = 0;
-  let meaningOverlap = 0;
-  for (const token of headwordTokens) if (contextTokens.has(token)) headwordOverlap += 1;
-  for (const token of meaningTokens) if (contextTokens.has(token)) meaningOverlap += 1;
+  const ctx = getSpeakingContextProfile(lesson);
+  const contextTokens = new Set(tokenStem([ctx.vocabularyTerms, lesson.title, lesson.goal, lesson.learnerRole, lesson.coachRole, ...(lesson.coachQuestions || []), lesson.scenarioTwist].join(' ')));
+  const headOverlap = [...new Set(tokenStem(word?.word))].filter(t => contextTokens.has(t)).length;
+  const meaningOverlap = [...new Set(tokenStem(`${word?.definition || ''} ${word?.example || ''}`))].filter(t => contextTokens.has(t)).length;
   const phrase = String(word?.word || '').toLowerCase();
-  const exactScenarioMention = phrase.length > 3 && [lesson.title, lesson.goal, ...(lesson.coachQuestions || [])]
-    .some(value => String(value || '').toLowerCase().includes(phrase));
-  if (!headwordOverlap && meaningOverlap < 2 && !exactScenarioMention) return 0;
-  return headwordOverlap * 3 + meaningOverlap + Number(exactScenarioMention) * 3;
-}
-
-function dueNow(word, now) {
-  return Date.parse(word.nextReviewDate || word.createdAt || 0) <= now.getTime();
-}
-
-function weakness(word) {
-  const mistakes = word.mistakes || {};
-  const recentFailures = Array.isArray(mistakes.recentFailures) ? mistakes.recentFailures.length : Number(mistakes.recentFailures || 0);
-  return recentFailures * 5 + Number(mistakes.consecutiveFailures || 0) * 7 + Number(mistakes.incorrectAttempts || 0);
+  const exact = phrase.length > 3 && [lesson.title, lesson.goal, ...(lesson.coachQuestions || [])].some(v => String(v || '').toLowerCase().includes(phrase));
+  return (!headOverlap && meaningOverlap < 2 && !exact) ? 0 : headOverlap * 3 + meaningOverlap + Number(exact) * 3;
 }
 
 export function speakingTargetScore(word, now = new Date()) {
-  const mastery = word.mastery || {};
-  let score = dueNow(word, now) ? 30 : 0;
-  score += weakness(word);
-  if (Number(mastery.recall || 0) > 0 && Number(mastery.speaking || 0) === 0) score += 24;
-  if (Number(mastery.context || 0) > 0 && Number(mastery.speaking || 0) === 0) score += 18;
+  const m = word.mastery || {}, mistakes = word.mistakes || {}, noSpeak = Number(m.speaking || 0) === 0;
+  const recent = Array.isArray(mistakes.recentFailures) ? mistakes.recentFailures.length : Number(mistakes.recentFailures || 0);
   const ageDays = Math.max(0, (now.getTime() - Date.parse(word.createdAt || now)) / 86_400_000);
-  if (ageDays <= 14) score += 8;
-  if (!word.word || !word.definition) score -= 100;
-  return score;
+  return (Date.parse(word.nextReviewDate || word.createdAt || 0) <= now.getTime() ? 30 : 0) + recent * 5 + Number(mistakes.consecutiveFailures || 0) * 7
+    + Number(mistakes.incorrectAttempts || 0) + (noSpeak && Number(m.recall || 0) > 0 ? 24 : 0) + (noSpeak && Number(m.context || 0) > 0 ? 18 : 0) + (ageDays <= 14 ? 8 : 0) - (!word.word || !word.definition ? 100 : 0);
 }
 
 export function selectSpeakingTargets(words, { limit = 3, now = new Date(), lesson = null, settings = null } = {}) {
-  const candidates = lesson
-    ? (words || []).filter(word => speakingContextRelevance(word, lesson) > 0)
-    : words;
-  return selectModeWords(candidates, {
-    mode: 'speaking',
-    limit,
-    now,
-    priorityShare: 0.5,
-    rotateWithinFocus: true,
+  return selectModeWords(lesson ? (words || []).filter(w => speakingContextRelevance(w, lesson) > 0) : words, {
+    mode: 'speaking', limit, now, priorityShare: 0.5, rotateWithinFocus: true,
     ...(settings ? { settings, useDailyPlan: true, allowCompletedPlanWords: true } : {}),
     priorityScore: word => speakingContextRelevance(word, lesson) * 100 + speakingTargetScore(word, now)
   });
 }
 
 export function detectSpeakingActivations(targets, transcript) {
-  const learnerText = (transcript || []).filter(entry => entry.role === 'learner').map(entry => entry.text).join(' ');
+  const learnerText = (transcript || []).filter(e => e.role === 'learner').map(e => e.text).join(' ');
   return (targets || []).map(word => ({ word, used: sentenceUsesTargetForm(learnerText, word) }));
 }
 
 export function storeSpeakingActivations(targets, transcript, driveSync) {
   const activations = detectSpeakingActivations(targets, transcript);
-  for (const activation of activations) {
-    if (!activation.used) continue;
+  for (const { word, used } of activations) {
+    if (!used) continue;
     recordExerciseResult({
-      wordId: activation.word.id,
-      exerciseType: 'ai-speaking',
-      correct: true,
-      hintsUsed: false,
-      recallType: 'speaking',
-      producedUnaided: true,
-      learnerResponse: (transcript || []).filter(entry => entry.role === 'learner' && sentenceUsesTargetForm(entry.text, activation.word)).map(entry => entry.text).join(' ')
+      wordId: word.id, exerciseType: 'ai-speaking', correct: true, hintsUsed: false, recallType: 'speaking', producedUnaided: true,
+      learnerResponse: (transcript || []).filter(e => e.role === 'learner' && sentenceUsesTargetForm(e.text, word)).map(e => e.text).join(' ')
     }, driveSync);
   }
   return activations;
 }
 
-export function buildVocabularySpeakingInstruction(targets) {
-  if (!targets?.length) return '';
-  return `\nVOCABULARY ACTIVATION: These words were selected because their saved meanings match this exact scenario: ${targets.map(word => `${word.word} (${word.definition})`).join('; ')}. Create only genuinely natural openings for them. Relevance is more important than activating every word. Do not order the learner to use a specific word and do not say \"now use the word\". Do not say the target first. If the learner uses one accurately and unaided, continue naturally. If the meaning is wrong, briefly recast it without derailing the conversation.`;
-}
+export const buildVocabularySpeakingInstruction = targets => (!targets?.length ? '' : `\nVOCABULARY ACTIVATION: These words match this scenario: ${targets.map(w => `${w.word} (${w.definition})`).join('; ')}. Create only natural openings; relevance matters more than activating every word. Do not order the learner to use a specific word, do not say "now use the word", and do not say the target first. Continue naturally when used accurately; briefly recast if misused.`);
 
 export function speakingSessionHighlights(transcript, activations) {
-  const learnerTurns = (transcript || []).filter(entry => entry.role === 'learner' && entry.text?.trim());
-  const strongest = [...learnerTurns].sort((a, b) => b.text.length - a.text.length).slice(0, 2).map(entry => entry.text);
-  return {
-    used: (activations || []).filter(item => item.used).map(item => item.word),
-    unused: (activations || []).filter(item => !item.used).map(item => item.word),
-    strongest
-  };
+  const strongest = (transcript || []).filter(e => e.role === 'learner' && e.text?.trim()).sort((a, b) => b.text.length - a.text.length).slice(0, 2).map(e => e.text);
+  return { used: (activations || []).filter(i => i.used).map(i => i.word), unused: (activations || []).filter(i => !i.used).map(i => i.word), strongest };
 }

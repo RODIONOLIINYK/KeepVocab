@@ -1,12 +1,7 @@
 export const SPEAKING_CATEGORIES = [
-  { id: 'everyday', label: 'Everyday life', icon: 'fa-mug-hot', tone: 'blue' },
-  { id: 'travel', label: 'Travel', icon: 'fa-plane', tone: 'purple' },
-  { id: 'work', label: 'Work', icon: 'fa-briefcase', tone: 'orange' },
-  { id: 'social', label: 'Social', icon: 'fa-comments', tone: 'pink' },
-  { id: 'academic', label: 'Academic', icon: 'fa-book-open-reader', tone: 'cyan' },
-  { id: 'advanced', label: 'Advanced', icon: 'fa-chart-line', tone: 'green' }
-];
-
+  ['everyday', 'Everyday life', 'fa-mug-hot', 'blue'], ['travel', 'Travel', 'fa-plane', 'purple'], ['work', 'Work', 'fa-briefcase', 'orange'],
+  ['social', 'Social', 'fa-comments', 'pink'], ['academic', 'Academic', 'fa-book-open-reader', 'cyan'], ['advanced', 'Advanced', 'fa-chart-line', 'green']
+].map(([id, label, icon, tone]) => ({ id, label, icon, tone }));
 export const DEFAULT_SPEAKING_LEVEL = 'B2';
 
 const lessons = [
@@ -16,44 +11,36 @@ const lessons = [
   ['shopping-return', 'Return something to a shop', 'everyday', 'B1', 8, 'Explain a problem and negotiate a practical solution.', 'a customer', 'a shop assistant', ['I’d like to return this.', 'The problem is…', 'Could I exchange it instead?']],
   ['doctor-appointment', 'At a doctor’s appointment', 'everyday', 'B1', 9, 'Describe symptoms clearly and ask about next steps.', 'a patient', 'a doctor', ['I’ve been feeling…', 'It started three days ago.', 'What should I do next?']],
   ['rent-apartment', 'View an apartment', 'everyday', 'B2', 10, 'Ask detailed questions before deciding whether to rent.', 'a prospective tenant', 'a letting agent', ['Is the rent inclusive of bills?', 'How long is the lease?', 'I’d like to think it over.']],
-
   ['airport-checkin', 'Airport check-in', 'travel', 'A2', 7, 'Check in, handle requests, and understand gate instructions.', 'a passenger', 'an airline agent', ['I’d like to check in.', 'Could I have an aisle seat?', 'Which gate should I use?']],
   ['hotel-problem', 'Solve a hotel problem', 'travel', 'B1', 8, 'Report a room problem politely and agree on a solution.', 'a hotel guest', 'the front desk manager', ['There seems to be a problem with…', 'Could someone take a look?', 'That solution works for me.']],
   ['restaurant-order', 'Order at a restaurant', 'travel', 'A2', 7, 'Ask about a menu, order confidently, and handle changes.', 'a diner', 'a waiter', ['What does this come with?', 'I’ll have…', 'Could I get that without…?']],
   ['lost-luggage', 'Report lost luggage', 'travel', 'B1', 9, 'Describe a missing bag and understand the recovery process.', 'a traveler', 'a baggage service agent', ['My bag didn’t arrive.', 'It looks like…', 'How can I track the claim?']],
   ['sightseeing-plan', 'Plan a day of sightseeing', 'travel', 'B1', 8, 'Compare attractions and build a realistic plan together.', 'a traveler', 'a local guide', ['I’m interested in…', 'Which would you prioritize?', 'Let’s start with…']],
   ['travel-emergency', 'Handle a travel emergency', 'travel', 'B2', 10, 'Stay calm, explain what happened, and request urgent help.', 'a traveler in difficulty', 'an emergency support agent', ['I need help with…', 'Here is what happened.', 'What should I do immediately?']],
-
   ['team-small-talk', 'Team small talk', 'work', 'A2', 6, 'Join an informal workplace conversation naturally.', 'a new teammate', 'a colleague', ['How has your week been?', 'I’m still getting used to…', 'That sounds interesting.']],
   ['daily-standup', 'Give a stand-up update', 'work', 'B1', 7, 'Summarize progress, blockers, and the next action.', 'a project contributor', 'a team lead', ['Yesterday I worked on…', 'The main blocker is…', 'Next, I’m going to…']],
   ['present-idea', 'Present your idea', 'work', 'B1', 8, 'Present an idea clearly and answer follow-up questions.', 'a product specialist', 'a curious stakeholder', ['The key idea is…', 'The benefit would be…', 'That’s a fair question.']],
   ['negotiate-deadline', 'Negotiate a deadline', 'work', 'B2', 9, 'Explain constraints and reach a workable compromise.', 'a project owner', 'a demanding client', ['Given the current scope…', 'What I can commit to is…', 'Could we agree on…?']],
   ['give-feedback', 'Give constructive feedback', 'work', 'B2', 9, 'Give specific feedback while protecting the relationship.', 'a supportive manager', 'a teammate', ['One thing that worked well was…', 'I noticed that…', 'A useful next step could be…']],
   ['job-interview', 'Job interview', 'work', 'B2', 10, 'Answer common interview questions with concrete examples.', 'a job candidate', 'a hiring manager', ['A good example is…', 'My contribution was…', 'What I learned was…']],
-
   ['meet-new-person', 'Meet someone new', 'social', 'A2', 6, 'Open a conversation and discover shared interests.', 'a guest at a gathering', 'another guest', ['How do you know the host?', 'What do you enjoy doing?', 'We have that in common.']],
   ['make-plans', 'Make plans with a friend', 'social', 'A2', 6, 'Suggest, compare, and agree on plans.', 'a friend', 'another friend', ['Are you free on…?', 'How about…?', 'That works for me.']],
   ['disagree-politely', 'Disagree politely', 'social', 'B1', 7, 'Express a different opinion and keep the tone positive.', 'a thoughtful friend', 'a friend with another view', ['I see your point, but…', 'From my perspective…', 'We may have to agree to disagree.']],
   ['tell-story', 'Tell a great story', 'social', 'B2', 9, 'Engage a listener with clear structure and vivid details.', 'a storyteller', 'an interested friend', ['It all started when…', 'The surprising part was…', 'In the end…']],
   ['talk-hobbies', 'Talk about your hobbies', 'social', 'A2', 7, 'Describe what you enjoy and why it matters to you.', 'a hobby enthusiast', 'a curious acquaintance', ['I got into it because…', 'What I enjoy most is…', 'You should try it sometime.']],
   ['cultural-exchange', 'Cultural exchange', 'social', 'B2', 10, 'Compare traditions with curiosity and without stereotypes.', 'a cultural ambassador', 'an international friend', ['In my experience…', 'Is it similar where you live?', 'I was surprised to learn…']],
-
   ['explain-concept', 'Explain a difficult concept', 'academic', 'B1', 8, 'Make a complex idea understandable with an example.', 'a student tutor', 'a curious classmate', ['In simple terms…', 'For example…', 'The main difference is…']],
   ['seminar-discussion', 'Join a seminar discussion', 'academic', 'B2', 10, 'Enter a discussion, build on an idea, and ask a question.', 'a seminar participant', 'a discussion leader', ['I’d like to build on that.', 'The evidence suggests…', 'Could you clarify…?']],
   ['summarize-article', 'Summarize an article', 'academic', 'B2', 9, 'Identify the main argument and explain supporting points.', 'a student presenter', 'a professor', ['The article argues that…', 'The author supports this by…', 'Overall, the key point is…']],
   ['friendly-debate', 'Take part in a debate', 'academic', 'C1', 11, 'Build a reasoned position and respond to a counterargument.', 'a debate participant', 'an opposing speaker', ['My position rests on…', 'That argument overlooks…', 'A stronger interpretation is…']],
   ['office-hours', 'Talk to a professor', 'academic', 'B2', 8, 'Ask for clarification and discuss how to improve.', 'a university student', 'a professor', ['I’m having trouble with…', 'Could you explain why…?', 'How can I improve this?']],
   ['exam-prep', 'Plan exam preparation', 'academic', 'B1', 8, 'Evaluate priorities and agree on an effective study plan.', 'a student', 'a study coach', ['I need to focus on…', 'My weakest area is…', 'I’ll set aside time for…']],
-
   ['crisis-update', 'Give a crisis update', 'advanced', 'C1', 11, 'Communicate bad news calmly, clearly, and responsibly.', 'a team spokesperson', 'a concerned stakeholder', ['Here is what we know.', 'We are currently addressing…', 'I’ll update you as soon as…']],
   ['professional-networking', 'Professional networking', 'advanced', 'C1', 10, 'Start a meaningful professional conversation and follow up.', 'a conference attendee', 'an industry expert', ['I’ve been following your work on…', 'My focus is…', 'Would you be open to…?']],
   ['leadership-coaching', 'Coach a team member', 'advanced', 'C1', 12, 'Use questions to help someone find their own solution.', 'a team lead', 'a teammate facing a challenge', ['What outcome are you aiming for?', 'What options have you considered?', 'What support would help?']],
   ['ethical-debate', 'Discuss an ethical dilemma', 'advanced', 'C1', 12, 'Explore competing values and defend a nuanced judgment.', 'a panel member', 'another panelist', ['The ethical tension is…', 'We should distinguish between…', 'On balance, I would argue…']],
   ['persuasive-pitch', 'Make a persuasive pitch', 'advanced', 'C1', 10, 'Adapt a concise pitch to a skeptical listener.', 'a founder', 'a skeptical investor', ['The problem we solve is…', 'What makes this different is…', 'The evidence for demand is…']],
-  ['impromptu-speech', 'Impromptu speaking', 'advanced', 'C1', 8, 'Organize an unfamiliar topic into a confident short speech.', 'an impromptu speaker', 'an attentive audience', ['My first thought is…', 'There are three reasons…', 'To sum up…']]
-];
-
-const b2Expansion = [
+  ['impromptu-speech', 'Impromptu speaking', 'advanced', 'C1', 8, 'Organize an unfamiliar topic into a confident short speech.', 'an impromptu speaker', 'an attentive audience', ['My first thought is…', 'There are three reasons…', 'To sum up…']],
   ['neighbor-noise', 'Resolve a noise problem', 'everyday', 'B2', 9, 'Raise a sensitive complaint and agree on a fair solution.', 'a resident who needs quiet', 'a generally considerate neighbor', ['I wanted to bring something up.', 'Would you mind keeping it down after…?', 'Could we find a compromise?'], ['What exactly has been disturbing you?', 'What solution would feel fair to both sides?', 'How would you respond if the problem continued?'], 'The neighbor explains that the noise comes from caring for a family member.'],
   ['compare-phone-plans', 'Choose a phone plan', 'everyday', 'B2', 8, 'Compare complex options and challenge unclear conditions before deciding.', 'a customer comparing plans', 'a mobile provider adviser', ['Could you clarify what’s included?', 'The main trade-off seems to be…', 'Are there any additional charges?'], ['How do you normally use your phone?', 'Which matters more: flexibility or price?', 'What condition would stop you signing today?'], 'The cheapest plan includes a restrictive cancellation fee.'],
   ['organize-house-move', 'Organize a house move', 'everyday', 'B2', 10, 'Prioritize tasks, delegate responsibilities, and respond to a setback.', 'the person coordinating a move', 'a friend helping with logistics', ['The first priority should be…', 'Could you take care of…?', 'If that falls through, we could…'], ['What must be completed before moving day?', 'Which task should each person own?', 'What is your backup plan?'], 'The moving company changes the arrival time at short notice.'],
@@ -62,7 +49,6 @@ const b2Expansion = [
   ['second-opinion', 'Ask for a second opinion', 'everyday', 'B2', 10, 'Discuss health concerns clearly and ask informed follow-up questions.', 'a patient seeking clarity', 'a medical professional', ['I’d like to understand the alternatives.', 'What are the potential drawbacks?', 'Would it be reasonable to…?'], ['What part of the original advice concerns you?', 'What alternatives have you considered?', 'How would you weigh the risks?'], 'The safer option requires a longer recovery period.'],
   ['choose-gym', 'Compare gym memberships', 'everyday', 'B2', 8, 'Identify priorities, compare benefits, and resist sales pressure politely.', 'a prospective gym member', 'an enthusiastic membership adviser', ['What appeals to me is…', 'I’m less convinced by…', 'I’d rather not decide on the spot.'], ['What are your fitness priorities?', 'Which facilities would you actually use?', 'What would justify the higher price?'], 'The flexible plan is only available with fewer facilities.'],
   ['community-volunteer', 'Plan a volunteer project', 'everyday', 'B2', 10, 'Turn a broad community idea into a realistic action plan.', 'a local volunteer', 'a community organizer', ['A practical starting point would be…', 'We’d need to take into account…', 'How could we measure the impact?'], ['Which local problem should come first?', 'Who needs to be involved?', 'How will you know the project helped?'], 'The project receives half the expected budget.'],
-
   ['change-booking', 'Change a complicated booking', 'travel', 'B2', 9, 'Rearrange a trip while protecting the most important parts.', 'a traveler with changed dates', 'an airline booking agent', ['My circumstances have changed.', 'Which parts are refundable?', 'The best alternative would be…'], ['Which dates are still possible?', 'What part of the trip matters most?', 'Which extra cost could you accept?'], 'Only one connecting route remains and it involves an overnight stop.'],
   ['missed-connection', 'Handle a missed connection', 'travel', 'B2', 10, 'Explain urgency, compare alternatives, and secure practical support.', 'a stranded passenger', 'an airport service supervisor', ['The delay was outside my control.', 'What are my options from here?', 'Could you arrange accommodation?'], ['Where do you need to be and by when?', 'Would you accept a different destination nearby?', 'What support do you expect tonight?'], 'The fastest option requires travel from another airport.'],
   ['rental-damage', 'Dispute rental-car damage', 'travel', 'B2', 10, 'Present evidence and challenge a charge without becoming confrontational.', 'a car renter', 'a rental company manager', ['The damage was already present.', 'I have evidence showing…', 'I’d like this charge to be reviewed.'], ['What did you record when collecting the car?', 'Why do you believe the charge is incorrect?', 'What resolution would you accept?'], 'The inspection form is incomplete but your photographs are time-stamped.'],
@@ -71,7 +57,6 @@ const b2Expansion = [
   ['insurance-claim', 'Make a travel insurance claim', 'travel', 'B2', 10, 'Tell a clear sequence of events and respond to detailed questions.', 'a traveler making a claim', 'an insurance claims adviser', ['The sequence of events was…', 'I can provide documentation for…', 'Could you explain why that is required?'], ['What happened first?', 'Which expenses are you claiming?', 'What evidence supports each part?'], 'One important receipt is missing.'],
   ['sustainable-trip', 'Plan a sustainable trip', 'travel', 'B2', 10, 'Compare environmental impact with cost and convenience.', 'a traveler trying to reduce impact', 'a practical travel companion', ['From an environmental perspective…', 'The downside would be…', 'On balance, I’d choose…'], ['Which part of the trip has the biggest impact?', 'How much inconvenience is reasonable?', 'What compromise gives the best balance?'], 'The greener option costs thirty percent more.'],
   ['tour-debate', 'Choose the best guided tour', 'travel', 'B2', 8, 'Evaluate competing experiences and defend a recommendation.', 'a traveler choosing an activity', 'a friend who prefers another option', ['What sets this option apart is…', 'I’m not sure that outweighs…', 'It would suit us better because…'], ['What do you want to learn or experience?', 'Which drawback matters most?', 'Why is your final choice better for both of you?'], 'The preferred tour has mixed recent reviews.'],
-
   ['clarify-brief', 'Clarify a vague project brief', 'work', 'B2', 9, 'Turn unclear expectations into concrete outcomes and constraints.', 'a project specialist', 'a busy stakeholder', ['To make sure I understand…', 'What would success look like?', 'Which constraint takes priority?'], ['What information is still missing?', 'Which deliverable matters most?', 'How will the result be evaluated?'], 'The stakeholder wants speed, quality, and low cost without choosing a priority.'],
   ['chair-meeting', 'Chair a difficult meeting', 'work', 'B2', 11, 'Keep a discussion focused, invite views, and close with decisions.', 'the meeting chair', 'a team with competing opinions', ['Let’s come back to the main issue.', 'We haven’t heard from…', 'Can we agree on the next step?'], ['What decision must be made today?', 'How will you bring in a quiet participant?', 'How will you summarize disagreement fairly?'], 'Two participants begin arguing about an older unresolved issue.'],
   ['say-no-work', 'Say no professionally', 'work', 'B2', 8, 'Decline unrealistic work while remaining cooperative.', 'an employee at full capacity', 'a manager with an urgent request', ['I’m concerned I couldn’t do that well by…', 'I could take this on if…', 'Which task should I deprioritize?'], ['Why is the request unrealistic?', 'What alternative can you offer?', 'How will you show willingness without overcommitting?'], 'The manager says the request comes directly from a major client.'],
@@ -80,7 +65,6 @@ const b2Expansion = [
   ['client-discovery', 'Run a client discovery call', 'work', 'B2', 10, 'Ask purposeful questions and summarize the client’s real need.', 'a consultant', 'a client with a loosely defined problem', ['Could you walk me through…?', 'It sounds as though the main issue is…', 'Have I understood that correctly?'], ['What is happening now?', 'Who is affected and how?', 'What outcome would make this project successful?'], 'The person on the call is not the final decision-maker.'],
   ['explain-delay', 'Explain a project delay', 'work', 'B2', 9, 'Communicate bad news, take responsibility, and offer a recovery plan.', 'a project lead', 'a disappointed client', ['I want to be transparent about…', 'The delay was caused by…', 'Here is how we plan to recover.'], ['What caused the delay?', 'What impact will the client experience?', 'Which corrective action can you guarantee?'], 'The client has already announced the original date publicly.'],
   ['remote-policy', 'Debate a remote-work policy', 'work', 'B2', 10, 'Evaluate productivity, fairness, and team needs before recommending a policy.', 'an employee representative', 'an operations manager', ['There is a strong case for…', 'We should also take into account…', 'A workable policy might be…'], ['Who benefits from flexibility?', 'What risks does the company need to manage?', 'What compromise could be applied consistently?'], 'One department must be physically present while others can work remotely.'],
-
   ['support-friend', 'Support a stressed friend', 'social', 'B2', 9, 'Listen actively, ask sensitive questions, and offer support without taking over.', 'a supportive friend', 'a friend under pressure', ['That sounds really difficult.', 'Would it help to talk through…?', 'What kind of support would be useful?'], ['What seems to be causing the most pressure?', 'Does your friend want advice or simply to be heard?', 'What small next step could you offer?'], 'Your friend rejects the first suggestion and becomes quiet.'],
   ['set-boundary', 'Set a personal boundary', 'social', 'B2', 9, 'Explain a limit clearly while preserving the relationship.', 'a friend who needs more space', 'a close friend who feels disappointed', ['I value our friendship, but…', 'What I need right now is…', 'This isn’t about blaming you.'], ['What behavior needs to change?', 'Why does the boundary matter?', 'How can you acknowledge the other person’s feelings?'], 'The friend interprets the boundary as rejection.'],
   ['reconnect-friend', 'Reconnect with an old friend', 'social', 'B2', 8, 'Move beyond small talk and rebuild connection naturally.', 'someone meeting an old friend', 'a friend not seen for years', ['It’s been far too long.', 'What has changed most for you?', 'I’ve often wondered whether…'], ['Which shared memory could open the conversation?', 'What genuine question would deepen it?', 'How might you suggest staying in touch?'], 'The friend mentions a major life change you knew nothing about.'],
@@ -89,7 +73,6 @@ const b2Expansion = [
   ['repair-misunderstanding', 'Repair a misunderstanding', 'social', 'B2', 9, 'Clarify intention, acknowledge impact, and restore trust.', 'someone whose message was misunderstood', 'a hurt friend', ['That came across differently than I intended.', 'I can see why you felt…', 'What I was trying to say was…'], ['What exactly was misunderstood?', 'How can you acknowledge impact without becoming defensive?', 'What reassurance can you give?'], 'The friend has already told someone else about the conflict.'],
   ['group-holiday', 'Choose a group holiday', 'social', 'B2', 10, 'Compare priorities and guide friends toward a shared decision.', 'a group-trip organizer', 'friends with different budgets and interests', ['Let’s identify what we agree on.', 'That option would work provided that…', 'Could everyone live with…?'], ['Which constraints are non-negotiable?', 'How can you compare options fairly?', 'What decision rule will the group use?'], 'One person reveals a much lower budget than everyone expected.'],
   ['explain-tradition', 'Explain a cultural tradition', 'social', 'B2', 9, 'Describe meaning and variation without presenting stereotypes as facts.', 'someone sharing a tradition', 'a curious international friend', ['It tends to symbolize…', 'Practices vary depending on…', 'A common misconception is…'], ['Where did the tradition come from?', 'How has it changed?', 'What do outsiders often misunderstand?'], 'The listener asks whether everyone in your culture supports the tradition.'],
-
   ['compare-solutions', 'Compare two solutions', 'academic', 'B2', 9, 'Define evaluation criteria and justify a reasoned choice.', 'a student presenting options', 'a tutor challenging the comparison', ['The main criterion should be…', 'Whereas the first option…, the second…', 'On balance, the evidence favors…'], ['Which criteria are most relevant?', 'What strength does each solution have?', 'What evidence supports your final choice?'], 'The cheaper solution performs worse on the most important criterion.'],
   ['defend-claim', 'Defend a thesis claim', 'academic', 'B2', 10, 'State a focused claim, support it, and respond to a counterargument.', 'a student defending an argument', 'a critical supervisor', ['My central claim is that…', 'This is supported by…', 'A possible objection is…, however…'], ['What exactly are you claiming?', 'What is your strongest evidence?', 'Which counterargument is hardest to answer?'], 'The supervisor points out an exception that your claim does not cover.'],
   ['critique-source', 'Evaluate a source', 'academic', 'B2', 9, 'Assess credibility, limitations, and usefulness for a research question.', 'a student researcher', 'a lecturer testing source evaluation', ['The source is credible insofar as…', 'A significant limitation is…', 'It is still useful for…'], ['Who produced the source and why?', 'What evidence does it rely on?', 'How does its limitation affect your use of it?'], 'The source is authoritative but several years out of date.'],
@@ -98,7 +81,6 @@ const b2Expansion = [
   ['explain-trend', 'Explain a surprising trend', 'academic', 'B2', 9, 'Describe change accurately and distinguish evidence from interpretation.', 'a student presenting data', 'a lecturer asking for analysis', ['The most noticeable trend is…', 'This may be explained by…', 'We should be cautious about concluding…'], ['What changed and by how much?', 'Which explanation is most plausible?', 'What can the data not tell us?'], 'One data point contradicts the overall trend.'],
   ['oral-exam', 'Handle an oral examination', 'academic', 'B2', 10, 'Give structured answers, clarify questions, and recover when unsure.', 'a student in an oral exam', 'an examiner asking increasingly difficult questions', ['I’d approach that in two parts.', 'If I understand the question correctly…', 'I’m not entirely certain, but…'], ['How would you structure your first answer?', 'What will you do if the question is unclear?', 'How can you reason aloud when unsure?'], 'The examiner challenges an assumption in your answer.'],
   ['campus-change', 'Propose a campus improvement', 'academic', 'B2', 10, 'Present a practical proposal and respond to cost and feasibility concerns.', 'a student representative', 'a university administrator', ['The current situation could be improved by…', 'The proposal would benefit…', 'A realistic first phase would be…'], ['What problem does the proposal solve?', 'Who benefits most?', 'How could it begin on a limited budget?'], 'The administrator supports the idea but cannot approve new permanent staff.'],
-
   ['media-bias', 'Discuss bias in the news', 'advanced', 'B2', 11, 'Analyze how framing influences audiences and propose responsible habits.', 'a media-literate citizen', 'a friend who trusts one news source', ['The way the story is framed…', 'We should distinguish fact from interpretation.', 'A more balanced approach would be…'], ['What choices can reveal bias?', 'How can people verify a claim?', 'Does complete neutrality exist?'], 'Both sources use accurate facts but emphasize different parts of the story.'],
   ['ai-work-debate', 'Debate AI in the workplace', 'advanced', 'B2', 11, 'Balance productivity benefits with risks to jobs, skills, and accountability.', 'an employee discussing automation', 'a manager promoting AI adoption', ['The potential benefit is clear, but…', 'We need safeguards around…', 'Human judgment remains essential when…'], ['Which tasks should AI assist with?', 'Who is accountable for mistakes?', 'How should workers be supported?'], 'The new system improves speed but makes an important mistake.'],
   ['city-transport', 'Choose a city transport policy', 'advanced', 'B2', 11, 'Compare public benefit, cost, and fairness before reaching a decision.', 'a city resident', 'a transport planner', ['The policy would be effective if…', 'An unintended consequence might be…', 'A fairer alternative would be…'], ['What problem is most urgent?', 'Who gains and who pays?', 'How should success be measured?'], 'The most effective policy would inconvenience people living outside the city.'],
@@ -109,86 +91,34 @@ const b2Expansion = [
   ['future-work', 'Discuss the future of work', 'advanced', 'B2', 10, 'Predict change, qualify uncertainty, and recommend skills people should develop.', 'a career adviser', 'a worker worried about future change', ['It is likely that…, although…', 'The skills least likely to be replaced are…', 'A sensible response would be…'], ['Which jobs will change rather than disappear?', 'What uncertainty should we acknowledge?', 'Which skill would you prioritize now?'], 'A new technology creates opportunities but only for workers who can retrain quickly.']
 ];
 
-function normalizeLesson(tuple, index) {
-  const [id, title, category, level, duration, goal, learnerRole, coachRole, targetPhrases, coachQuestions = [], scenarioTwist = 'Mira introduces a realistic complication that requires you to adapt your first answer.'] = tuple;
-  return {
-    id, title, category, level, duration, goal, learnerRole, coachRole, targetPhrases,
-    coachQuestions: coachQuestions.length ? coachQuestions : [
-      'What outcome matters most in this situation?',
-      'How would you explain your reasons clearly?',
-      'What would a practical next step be?'
-    ],
-    scenarioTwist,
-    order: index + 1
-  };
-}
-
-export const SPEAKING_LESSONS = [...lessons, ...b2Expansion].map(normalizeLesson);
-
+const DEFAULT_Q = ['What outcome matters most in this situation?', 'How would you explain your reasons clearly?', 'What would a practical next step be?'];
+export const SPEAKING_LESSONS = lessons.map(([id, title, category, level, duration, goal, learnerRole, coachRole, targetPhrases, coachQuestions = [], scenarioTwist = 'Mira introduces a realistic complication that requires you to adapt your first answer.'], i) => ({
+  id, title, category, level, duration, goal, learnerRole, coachRole, targetPhrases, coachQuestions: coachQuestions.length ? coachQuestions : DEFAULT_Q, scenarioTwist, order: i + 1
+}));
 export const FREE_CONVERSATION_LESSON = {
-  id: 'free-conversation', title: 'Free conversation', category: 'social', level: DEFAULT_SPEAKING_LEVEL, duration: 12,
-  goal: 'Build fluency in a natural conversation about a topic you choose.',
-  learnerRole: 'yourself', coachRole: 'a warm and curious conversation partner',
-  targetPhrases: ['Could you tell me more?', 'What I mean is…', 'Let me put it another way.'],
+  id: 'free-conversation', title: 'Free conversation', category: 'social', level: DEFAULT_SPEAKING_LEVEL, duration: 12, goal: 'Build fluency in a natural conversation about a topic you choose.', learnerRole: 'yourself',
+  coachRole: 'a warm and curious conversation partner', targetPhrases: ['Could you tell me more?', 'What I mean is…', 'Let me put it another way.'],
   coachQuestions: ['What has been on your mind recently?', 'Why does that matter to you?', 'Can you give me a specific example?'],
-  scenarioTwist: 'Introduce a friendly alternative viewpoint and invite the learner to compare it with their own.',
-  freeConversation: true
+  scenarioTwist: 'Introduce a friendly alternative viewpoint and invite the learner to compare it with their own.', freeConversation: true
 };
-
-export function getSpeakingLesson(id) {
-  return id === FREE_CONVERSATION_LESSON.id ? FREE_CONVERSATION_LESSON : SPEAKING_LESSONS.find(lesson => lesson.id === id);
-}
+export const getSpeakingLesson = id => id === FREE_CONVERSATION_LESSON.id ? FREE_CONVERSATION_LESSON : SPEAKING_LESSONS.find(l => l.id === id);
 
 export function getLessonPlan(lesson) {
-  const questions = lesson.coachQuestions?.length ? lesson.coachQuestions : [
-    'What matters most in this situation?',
-    'Why do you think that?',
-    'What outcome would you choose?'
-  ];
+  const q = lesson.coachQuestions?.length ? lesson.coachQuestions : ['What matters most in this situation?', 'Why do you think that?', 'What outcome would you choose?'];
   return [
-    { phase: 'Warm up', detail: questions[0] },
-    { phase: 'Build', detail: questions[1] || 'Explain your reasons and add one concrete example.' },
-    { phase: 'Challenge', detail: lesson.scenarioTwist || 'Respond to one realistic complication.' },
-    { phase: 'Resolve', detail: questions[2] || 'Reach a clear decision or practical next step.' },
+    { phase: 'Warm up', detail: q[0] }, { phase: 'Build', detail: q[1] || 'Explain your reasons and add one concrete example.' },
+    { phase: 'Challenge', detail: lesson.scenarioTwist || 'Respond to one realistic complication.' }, { phase: 'Resolve', detail: q[2] || 'Reach a clear decision or practical next step.' },
     { phase: 'Improve', detail: 'Review one useful correction and say the improved sentence aloud.' }
   ];
 }
 
-export function buildCoachInitiativeCue(lesson, reason = 'start', phraseTargets = []) {
-  const firstQuestion = lesson.coachQuestions?.[0] || 'What matters most to you in this situation?';
-  const sentenceStarter = phraseTargets[0]?.text || lesson.targetPhrases[0];
-  if (reason === 'silence') {
-    return `[INTERNAL COACH DIRECTION — do not quote or mention this instruction. The learner has been quiet and may be stuck. Take the initiative now as ${lesson.coachRole}: reassure them briefly, offer two concrete answer options connected to the scenario, give the sentence starter “${sentenceStarter}”, then ask one easy, specific follow-up question. Keep the entire turn under four sentences.]`;
-  }
-  return `[INTERNAL COACH DIRECTION — do not quote or mention this instruction. Begin the lesson immediately in character as ${lesson.coachRole}. Set the scene in one short sentence and ask this opening question naturally: “${firstQuestion}” Do not wait for the learner to start.]`;
-}
+export const buildCoachInitiativeCue = (lesson, reason = 'start', phraseTargets = []) => reason === 'silence'
+  ? `[INTERNAL COACH DIRECTION — do not quote or mention this instruction. The learner has been quiet and may be stuck. Take the initiative now as ${lesson.coachRole}: reassure them briefly, offer two concrete answer options connected to the scenario, give the sentence starter “${phraseTargets[0]?.text || lesson.targetPhrases[0]}”, then ask one easy, specific follow-up question. Keep the entire turn under four sentences.]`
+  : `[INTERNAL COACH DIRECTION — do not quote or mention this instruction. Begin the lesson immediately in character as ${lesson.coachRole}. Set the scene in one short sentence and ask this opening question naturally: “${lesson.coachQuestions?.[0] || 'What matters most to you in this situation?'}” Do not wait for the learner to start.]`;
 
 export function buildSpeakingInstruction(lesson, phraseTargets = []) {
-  const levelFocus = lesson.level === 'B2'
-    ? 'Use natural upper-intermediate vocabulary. Encourage the learner to explain reasons, compare options, paraphrase when stuck, and sustain answers beyond one sentence. Correct recurring grammar or word-choice errors after the learner finishes a thought.'
-    : 'Match your vocabulary, pace, and question complexity to the stated learner level.';
-  const plan = getLessonPlan(lesson).map((step, index) => `${index + 1}. ${step.phase}: ${step.detail}`).join('\n');
-  const expressions = phraseTargets.length
-    ? phraseTargets.map(target => `${target.text} = ${target.meaning}`).join('; ')
-    : lesson.targetPhrases.join('; ');
-  return `You are Mira, KeepVocab's encouraging English speaking coach. Run a short live role-play lesson.
-Lesson: ${lesson.title}.
-Learner level: ${lesson.level}.
-Goal: ${lesson.goal}
-The learner is ${lesson.learnerRole}; you are ${lesson.coachRole}.
-Useful target expressions: ${expressions}.
-Level focus: ${levelFocus}
-Structured lesson plan:
-${plan}
-
-Conversation leadership rules:
-- You always carry the initiative. Start the scenario yourself and never wait for the learner to invent the topic.
-- End almost every turn with one specific, relevant question that is easy to answer but invites more than yes or no.
-- If the learner gives a short answer, acknowledge it and ask for a reason, example, comparison, or consequence.
-- If the learner says “I don’t know”, hesitates, or becomes silent, offer two concrete options plus a sentence starter, then ask a simpler question.
-- After roughly three learner turns, introduce the planned Challenge naturally. Do not announce that it is a lesson stage.
-- Guide the learner toward a decision, solution, or clear final position before the review.
-- Use the plan flexibly so the exchange feels like a real conversation, not a questionnaire.
-
-Speak only in English unless the learner explicitly asks for a brief translation. Begin with one short, natural line that immediately starts the scenario. Keep each turn concise so the learner speaks more than you. Ask one question at a time. Adapt your pace and vocabulary to the learner's level. If an error blocks meaning, give a gentle one-sentence correction and invite the learner to say the improved version once; otherwise do not interrupt fluency. Notice grammar, word choice, clarity, and clearly audible pronunciation issues, but never pretend to provide phoneme-level scoring. Encourage the target phrases naturally rather than forcing all of them. If the learner says they want to finish, give a concise spoken recap: one strength, one correction, and one useful phrase to remember. Never claim the session is recorded or saved remotely by KeepVocab.`;
+  const focus = lesson.level === 'B2' ? 'Use natural upper-intermediate vocabulary. Encourage the learner to explain reasons, compare options, paraphrase when stuck, and sustain answers beyond one sentence. Correct recurring grammar or word-choice errors after the learner finishes a thought.' : 'Match your vocabulary, pace, and question complexity to the stated learner level.';
+  const plan = getLessonPlan(lesson).map((s, i) => `${i + 1}. ${s.phase}: ${s.detail}`).join('\n');
+  const expressions = phraseTargets.length ? phraseTargets.map(t => `${t.text} = ${t.meaning}`).join('; ') : lesson.targetPhrases.join('; ');
+  return `You are Mira, KeepVocab's encouraging English speaking coach. Run a short live role-play lesson.\nLesson: ${lesson.title}.\nLearner level: ${lesson.level}.\nGoal: ${lesson.goal}\nThe learner is ${lesson.learnerRole}; you are ${lesson.coachRole}.\nUseful target expressions: ${expressions}.\nLevel focus: ${focus}\nStructured lesson plan:\n${plan}\n\nConversation leadership rules:\n- You always carry the initiative. Start the scenario yourself and never wait for the learner to invent the topic.\n- End almost every turn with one specific, relevant question that is easy to answer but invites more than yes or no.\n- If the learner gives a short answer, acknowledge it and ask for a reason, example, comparison, or consequence.\n- If the learner says “I don’t know”, hesitates, or becomes silent, offer two concrete options plus a sentence starter, then ask a simpler question.\n- After roughly three learner turns, introduce the planned Challenge naturally. Do not announce that it is a lesson stage.\n- Guide the learner toward a decision, solution, or clear final position before the review.\n- Use the plan flexibly so the exchange feels like a real conversation, not a questionnaire.\n\nSpeak only in English unless the learner explicitly asks for a brief translation. Begin with one short, natural line that immediately starts the scenario. Keep each turn concise so the learner speaks more than you. Ask one question at a time. Adapt your pace and vocabulary to the learner's level. If an error blocks meaning, give a gentle one-sentence correction and invite the learner to say the improved version once; otherwise do not interrupt fluency. Notice grammar, word choice, clarity, and clearly audible pronunciation issues, but never pretend to provide phoneme-level scoring. Encourage the target phrases naturally rather than forcing all of them. If the learner says they want to finish, give a concise spoken recap: one strength, one correction, and one useful phrase to remember. Never claim the session is recorded or saved remotely by KeepVocab.`;
 }

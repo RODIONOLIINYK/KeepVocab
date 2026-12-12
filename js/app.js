@@ -3,26 +3,23 @@ import { setupAddWordModal } from './components/AddWordModal.js?v=18908';
 import { startAutomaticUpdateChecks } from './services/appUpdates.js?v=18908';
 import { initializeImageLearning } from './services/imageLearning.js?v=18908';
 import { initializeMeaningModel } from './services/meaningReference.js';
-// Native application controller with monthly Google Drive backup.
-
-import { driveSync, usesNativeGoogleAuthorization } from './services/driveSync.js?v=18908';
-import { DRIVE_SYNC_MIN_INTERVAL_MS, backgroundSyncDelay, shouldPullFromDrive } from './services/syncPolicy.js?v=18908';
+import { driveSync, usesNativeGoogleAuthorization, DRIVE_SYNC_MIN_INTERVAL_MS, backgroundSyncDelay, shouldPullFromDrive } from './services/driveSync.js?v=18908';
 import { hasExampleSenseConflict, sanitizeExistingExamples } from './services/exampleSearch.js?v=18908';
 import { playInteractionSound, setInteractionSoundEnabledProvider, setupButtonSounds } from './services/interactionSound.js?v=18908';
 import { preloadSpeechVoices } from './services/speechService.js?v=18912';
 import { appendStudyMoment, buildReminderSchedule, cancelDailyReminder, formatReminderTime, getReminderStatus, normalizeReminderTime, openReminderSettings, scheduleDailyReminder, sendTestReminder, setupReminderNavigation, supportsReminders } from './services/reminderService.js?v=18908';
 import { buildScheduledPracticeSession } from './services/dailySession.js?v=18908';
 import { localDateKey } from './utils/dates.js';
+import { el } from './utils/html.js';
 import { setupMobileViewport } from './utils/mobileViewport.js';
 import { backfillLibraryTranslations } from './services/libraryTranslations.js?v=18908';
-
 import { renderLibraryView } from './components/LibraryView.js?v=18908';
 import { renderStatsView } from './components/StatsView.js?v=18913';
-import { renderSpellingMode, renderChooseWordMode } from './components/PracticeModes.js?v=18915';
+import { renderSpellingMode, renderChooseWordMode, renderQuickRound } from './components/PracticeModes.js?v=18915';
 import { renderVisualMatchMode } from './components/VisualMatchMode.js?v=18915';
 import { renderMatchSprintMode, teardownMatchSprintMode } from './components/MatchSprintMode.js?v=18908';
 import { renderSpeakingMode, teardownSpeakingMode } from './components/SpeakingMode.js?v=18908';
-import { renderDashboardView, updateDashboardGoalNudge, updateDashboardStreakUI } from './components/DashboardView.js?v=18915';
+import { renderDashboardView, updateDashboardStreakUI } from './components/DashboardView.js?v=18915';
 import { showStreakCelebration } from './components/StreakCelebration.js?v=18917';
 import { dismissComboCelebration } from './components/ComboCelebration.js?v=18917';
 import { getStreakSummary } from './services/studyActivity.js';
@@ -33,932 +30,372 @@ import { renderSentenceBuilderMode } from './components/SentenceBuilderMode.js?v
 import { renderUseItMode, teardownUseItMode } from './components/UseItMode.js?v=18918';
 import { renderSettingsView, requestImageModelDownload } from './components/SettingsView.js?v=18915';
 
-function repairContradictoryExamples() {
-  for (const word of driveSync.getWords()) {
-    if (!hasExampleSenseConflict(word.word, word, word.example)) continue;
-    const [repaired] = sanitizeExistingExamples(word.word, [word]);
-    driveSync.updateWord(word.id, {
-      example: repaired.example,
-      exampleSourceUrl: repaired.exampleSourceUrl,
-      exampleAttribution: repaired.exampleAttribution,
-      exampleLicense: repaired.exampleLicense
-    });
-  }
+const $ = id => document.getElementById(id);
+const IMMERSIVE = ['quick', 'review', 'spelling', 'choose', 'visual', 'match', 'flashcards', 'context', 'sentence', 'useit', 'library', 'stats', 'settings'];
+const VIEWS = { quick: renderQuickRound, review: renderDailySessionMode, library: renderLibraryView, stats: renderStatsView, spelling: renderSpellingMode, choose: renderChooseWordMode, visual: renderVisualMatchMode, match: renderMatchSprintMode, flashcards: renderFlashcardsMode, context: renderContextQuizMode, sentence: renderSentenceBuilderMode, useit: renderUseItMode, speaking: renderSpeakingMode, settings: renderSettingsView };
+const TEARDOWNS = { match: teardownMatchSprintMode, speaking: teardownSpeakingMode, useit: teardownUseItMode, review: teardownDailySessionMode };
+
+for (const w of driveSync.getWords()) {
+  if (!hasExampleSenseConflict(w.word, w, w.example)) continue;
+  const [r] = sanitizeExistingExamples(w.word, [w]);
+  driveSync.updateWord(w.id, { example: r.example, exampleSourceUrl: r.exampleSourceUrl, exampleAttribution: r.exampleAttribution, exampleLicense: r.exampleLicense });
 }
 
-repairContradictoryExamples();
-const reminderDefaults = driveSync.getSettings();
-if (typeof reminderDefaults.smartReminderEnabled !== 'boolean' || typeof reminderDefaults.streakReminderEnabled !== 'boolean' || !Array.isArray(reminderDefaults.reviewStartMoments)) {
-  driveSync.updateSettings({
-    smartReminderEnabled: typeof reminderDefaults.smartReminderEnabled === 'boolean' ? reminderDefaults.smartReminderEnabled : true,
-    streakReminderEnabled: typeof reminderDefaults.streakReminderEnabled === 'boolean' ? reminderDefaults.streakReminderEnabled : true,
-    reviewStartMoments: Array.isArray(reminderDefaults.reviewStartMoments) ? reminderDefaults.reviewStartMoments : []
-  }, { silent: true });
+const initCfg = driveSync.getSettings();
+if (typeof initCfg.smartReminderEnabled !== 'boolean' || typeof initCfg.streakReminderEnabled !== 'boolean' || !Array.isArray(initCfg.reviewStartMoments)) {
+  driveSync.updateSettings({ smartReminderEnabled: typeof initCfg.smartReminderEnabled === 'boolean' ? initCfg.smartReminderEnabled : true, streakReminderEnabled: typeof initCfg.streakReminderEnabled === 'boolean' ? initCfg.streakReminderEnabled : true, reviewStartMoments: Array.isArray(initCfg.reviewStartMoments) ? initCfg.reviewStartMoments : [] }, { silent: true });
 }
-const initialSettings = driveSync.getSettings();
-let goalCount = initialSettings.reviewsDate === localDateKey() ? Number(initialSettings.reviewsToday || 0) : 0;
-if (initialSettings.reviewsDate !== localDateKey()) {
-  driveSync.updateSettings({ reviewsDate: localDateKey(), reviewsToday: 0 });
-}
-let currentView = 'dashboard';
-let viewEnterTimer = null;
-let navigationRevision = 0;
-let reminderRefreshTimer = null;
-let pendingReminderPermissionRequest = false;
-let lastStreakToastAt = 0;
+let goalCount = initCfg.reviewsDate === localDateKey() ? Number(initCfg.reviewsToday || 0) : 0;
+if (initCfg.reviewsDate !== localDateKey()) driveSync.updateSettings({ reviewsDate: localDateKey(), reviewsToday: 0 });
+let currentView = 'dashboard', viewEnterTimer = null, navigationRevision = 0, reminderRefreshTimer = null, pendingReminderPermissionRequest = false, lastStreakToastAt = 0;
 
 document.addEventListener('DOMContentLoaded', initApp);
 
-function pulseBadge(element) {
-  if (!element) return;
-  element.classList.remove('is-celebrating');
-  void element.offsetWidth;
-  element.classList.add('is-celebrating');
-  window.setTimeout(() => element.classList.remove('is-celebrating'), 900);
+function pulseBadge(node) {
+  if (!node) return;
+  node.classList.remove('is-celebrating'); void node.offsetWidth; node.classList.add('is-celebrating');
+  window.setTimeout(() => node.classList.remove('is-celebrating'), 900);
 }
 
 function initApp() {
   document.documentElement.removeAttribute('data-theme');
-  preloadSpeechVoices();
-  setupMobileViewport();
-  startAutomaticUpdateChecks();
+  preloadSpeechVoices(); setupMobileViewport(); startAutomaticUpdateChecks();
   setInteractionSoundEnabledProvider(() => driveSync.getSettings().soundEnabled !== false);
-  setupButtonSounds();
-  setupNavigation();
-  setupDriveBackupModal();
-  setupAddWordModal({ showToast, onSaved: () => {
-    navigateTo(currentView);
-    queueSmartReminderRefresh({ requestPermission: true });
-  } });
+  setupButtonSounds(); setupNavigation(); setupDriveBackupModal();
+  setupAddWordModal({ showToast, onSaved: () => { navigateTo(currentView); queueSmartReminderRefresh({ requestPermission: true }); } });
   setupEngagementSystem();
-  window.addEventListener('keepvocab:streak-extended', event => {
-    updateDashboardDerivedState();
-    pulseBadge(document.querySelector('.badge-streak'));
-    pulseBadge(document.getElementById('today-streak-pill'));
-    lastStreakToastAt = Date.now();
-    showStreakCelebration(event.detail, driveSync.getSettings());
+
+  window.addEventListener('keepvocab:streak-extended', e => {
+    updateDashboardDerivedState(); pulseBadge(document.querySelector('.badge-streak'));
+    lastStreakToastAt = Date.now(); showStreakCelebration(e.detail, driveSync.getSettings());
   });
-  window.addEventListener('keepvocab:streak-protected', event => {
-    const { streak, appliedDates } = event.detail;
-    const freezes = appliedDates.length === 1 ? 'A Streak Freeze' : `${appliedDates.length} Streak Freezes`;
-    lastStreakToastAt = Date.now();
-    showToast(`${freezes} kept your ${streak}-day streak alive!`, 'streak');
+  window.addEventListener('keepvocab:streak-protected', e => {
+    const { streak, appliedDates } = e.detail; lastStreakToastAt = Date.now();
+    showToast(`${appliedDates.length === 1 ? 'A Streak Freeze' : `${appliedDates.length} Streak Freezes`} kept your ${streak}-day streak alive!`, 'streak');
   });
-  window.addEventListener('keepvocab:goal-reached', event => {
-    updateDashboardDerivedState();
-    pulseBadge(document.querySelector('.badge-goal'));
-    if (Date.now() - lastStreakToastAt < 600) return;
-    const completed = Number(event.detail?.completed || 0);
-    const dailyGoal = Math.max(1, Number(event.detail?.dailyGoal || 20));
-    showToast(`Daily goal reached! ${completed}/${dailyGoal} exercises complete.`, 'success');
+  window.addEventListener('keepvocab:goal-reached', e => {
+    updateDashboardDerivedState(); pulseBadge(document.querySelector('.badge-goal'));
+    if (Date.now() - lastStreakToastAt >= 600) showToast(`Daily goal reached! ${Number(e.detail?.completed || 0)}/${Math.max(1, Number(e.detail?.dailyGoal || 20))} exercises complete.`, 'success');
   });
-  const headerStreakBadge = document.querySelector('.badge-streak');
-  if (headerStreakBadge) {
-    headerStreakBadge.setAttribute('role', 'button');
-    headerStreakBadge.setAttribute('tabindex', '0');
-    const openStreakStats = () => navigateTo('stats');
-    headerStreakBadge.addEventListener('click', openStreakStats);
-    headerStreakBadge.addEventListener('keydown', event => {
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        openStreakStats();
-      }
-    });
+
+  const streakBadge = document.querySelector('.badge-streak');
+  if (streakBadge) {
+    streakBadge.setAttribute('role', 'button'); streakBadge.setAttribute('tabindex', '0');
+    streakBadge.addEventListener('click', () => navigateTo('stats'));
+    streakBadge.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigateTo('stats'); } });
   }
-  setupReminderNavigation().catch(error => console.warn('Reminder navigation setup failed.', error));
-  setupMonthDropdown();
-  setupKeyboardShortcuts();
-  setupAutomaticDriveBackup();
-  void resumeRememberedDriveConnection();
-  setupRemoteProgressRefresh();
+  setupReminderNavigation().catch(err => console.warn('Reminder navigation setup failed.', err));
+  setupMonthDropdown(); setupKeyboardShortcuts(); setupAutomaticDriveBackup();
+  void resumeRememberedDriveConnection(); setupRemoteProgressRefresh();
 
   window.addEventListener('keepvocab:progress', () => {
     rememberStudyStart();
-    const settings = driveSync.getSettings();
-    goalCount = settings.reviewsDate === localDateKey() ? Number(settings.reviewsToday || 0) : 0;
-    updateGoalDisplay();
-    updateVisibleDailyProgress(settings);
-    queueSmartReminderRefresh({ requestPermission: true });
+    const s = driveSync.getSettings(); goalCount = s.reviewsDate === localDateKey() ? Number(s.reviewsToday || 0) : 0;
+    updateGoalDisplay(); updateVisibleDailyProgress(s); queueSmartReminderRefresh({ requestPermission: true });
   });
-
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    const native = Boolean(globalThis.keepVocabDesktop || globalThis.Capacitor?.isNativePlatform?.());
-    navigator.serviceWorker.register(native ? './sw.js?native=1' : './sw.js').catch(error => console.warn('Offline support registration failed.', error));
+    navigator.serviceWorker.register(globalThis.keepVocabDesktop || globalThis.Capacitor?.isNativePlatform?.() ? './sw.js?native=1' : './sw.js').catch(err => console.warn('Offline support registration failed.', err));
   }
-
-  window.addEventListener('hashchange', () => {
-    const hash = window.location.hash.replace('#', '') || 'dashboard';
-    navigateTo(hash);
-  });
-
-  const hash = window.location.hash.replace('#', '') || 'dashboard';
+  window.addEventListener('hashchange', () => navigateTo(window.location.hash.replace('#', '') || 'dashboard'));
   driveSync.ensureStreakProtection();
-  navigateTo(hash);
-  renderConnectionState();
-  updateDashboardDerivedState();
-  // Installed inference starts on app opening, independent of idle time.
-  void initializeMeaningModel().catch(error => console.warn('Meaning model startup failed.', error));
+  navigateTo(window.location.hash.replace('#', '') || 'dashboard');
+  renderConnectionState(); updateDashboardDerivedState();
+  void initializeMeaningModel().catch(err => console.warn('Meaning model startup failed.', err));
   void initializeImageLearning({ requestDownload: requestImageModelDownload }).catch(() => showToast('Image suggestions could not start. You can still choose photos.', 'error'));
 }
 
 function showToast(msg, type = 'success') {
-  const old = document.getElementById('app-toast');
-  if (old) old.remove();
-
-  const toast = document.createElement('div');
-  toast.id = 'app-toast';
-  const variant = type === 'streak' ? 'streak' : type === 'levelup' ? 'levelup' : type === 'success' ? 'success' : 'error';
-  toast.className = `app-toast ${variant === 'levelup' ? 'streak' : variant}`;
-  toast.setAttribute('role', 'status');
-  const icon = document.createElement('i');
-  icon.setAttribute('aria-hidden', 'true');
-  icon.className = `fa-solid ${variant === 'streak' ? 'fa-fire' : variant === 'levelup' ? 'fa-wand-magic-sparkles' : variant === 'success' ? 'fa-circle-check' : 'fa-circle-exclamation'}`;
-  const label = document.createElement('span');
-  label.textContent = String(msg);
-  toast.append(icon, label);
-  document.body.appendChild(toast);
-  playInteractionSound(variant === 'streak' ? 'streak' : variant === 'levelup' ? 'levelup' : variant === 'success' ? 'success' : 'error');
-
-  setTimeout(() => toast.remove(), ['streak', 'levelup'].includes(variant) ? 4800 : 4000);
+  $('app-toast')?.remove();
+  const v = ['streak', 'levelup', 'success'].includes(type) ? type : 'error';
+  const icons = { streak: 'fa-fire', levelup: 'fa-wand-magic-sparkles', success: 'fa-circle-check', error: 'fa-circle-exclamation' };
+  const toast = el('div', { id: 'app-toast', className: `app-toast ${v === 'levelup' ? 'streak' : v}`, role: 'status' }, el('i', { className: `fa-solid ${icons[v]}`, 'aria-hidden': 'true' }), el('span', { text: String(msg) }));
+  document.body.appendChild(toast); playInteractionSound(v);
+  setTimeout(() => toast.remove(), ['streak', 'levelup'].includes(v) ? 4800 : 4000);
 }
 
 function updateGoalDisplay() {
-  const dailyGoal = Math.max(1, Number(driveSync.getSettings().dailyGoal || 20));
-  const display = `${goalCount} / ${dailyGoal}`;
-  const hdrGoal = document.getElementById('hdr-goal-count');
-  if (hdrGoal) hdrGoal.textContent = display;
-  document.querySelector('.badge-goal')?.classList.toggle('is-reached', goalCount >= dailyGoal);
+  const goal = Math.max(1, Number(driveSync.getSettings().dailyGoal || 20));
+  if ($('hdr-goal-count')) $('hdr-goal-count').textContent = `${goalCount} / ${goal}`;
+  document.querySelector('.badge-goal')?.classList.toggle('is-reached', goalCount >= goal);
 }
 
 function updateDashboardDerivedState() {
-  const settings = driveSync.getSettings();
-  const summary = getStreakSummary(settings);
-  goalCount = summary.reviewsToday;
-  updateGoalDisplay();
-  const streak = document.getElementById('hdr-streak-count');
-  if (streak) streak.textContent = String(summary.currentStreak);
-  const streakBadge = document.querySelector('.badge-streak');
-  if (streakBadge) {
-    streakBadge.classList.toggle('is-at-risk', summary.atRisk);
-    streakBadge.classList.toggle('is-safe', summary.streakSafeToday);
-    streakBadge.title = summary.atRisk
-      ? `${summary.currentStreak}-day streak — finish today’s goal (${summary.reviewsToday}/${summary.dailyGoal}) to keep it · ${summary.bankedFreezes}/${summary.maxFreezes} freezes`
-      : `${summary.currentStreak}-day streak · ${summary.bankedFreezes}/${summary.maxFreezes} freezes · View progress`;
+  const settings = driveSync.getSettings(), s = getStreakSummary(settings);
+  goalCount = s.reviewsToday; updateGoalDisplay();
+  if ($('hdr-streak-count')) $('hdr-streak-count').textContent = String(s.currentStreak);
+  const badge = document.querySelector('.badge-streak');
+  if (badge) {
+    badge.classList.toggle('is-at-risk', s.atRisk); badge.classList.toggle('is-safe', s.streakSafeToday);
+    badge.title = s.atRisk ? `${s.currentStreak}-day streak — ${s.streakRemaining} more ${s.streakRemaining === 1 ? 'exercise' : 'exercises'} before midnight · ${s.bankedFreezes}/${s.maxFreezes} freezes` : `${s.currentStreak}-day streak · ${s.bankedFreezes}/${s.maxFreezes} freezes · View progress`;
+    badge.setAttribute('aria-label', badge.title);
   }
-  updateVisibleDailyProgress(settings);
-  renderConnectionState();
+  updateVisibleDailyProgress(settings); renderConnectionState();
 }
 
-// Patch progress text in place so synced counts from other devices appear
-// without rebuilding the visible screen.
 function updateVisibleDailyProgress(settings = driveSync.getSettings()) {
-  const dailyGoal = Math.max(1, Number(settings.dailyGoal || 20));
-  const completed = settings.reviewsDate === localDateKey() ? Math.max(0, Number(settings.reviewsToday || 0)) : 0;
-  updateDashboardGoalNudge(document, completed, dailyGoal, Number(settings.dailyStreak || 0));
-  updateDashboardStreakUI(document, settings);
-  const dashboardCount = document.getElementById('today-progress-count');
-  if (dashboardCount) dashboardCount.textContent = `${completed} / ${dailyGoal}`;
-  const track = document.getElementById('today-progress-track');
-  if (track) {
-    track.setAttribute('aria-valuemax', String(dailyGoal));
-    track.setAttribute('aria-valuenow', String(Math.min(completed, dailyGoal)));
-    const fill = track.querySelector('span');
-    if (fill) fill.style.width = `${Math.min(100, Math.round(completed / dailyGoal * 100))}%`;
-  }
-  const statsToday = document.getElementById('stats-today-count');
-  if (statsToday) statsToday.textContent = `${completed}/${dailyGoal} today`;
-  const goalInput = document.getElementById('daily-goal-input');
-  if (goalInput && document.activeElement !== goalInput) goalInput.value = String(dailyGoal);
+  const goal = Math.max(1, Number(settings.dailyGoal || 20)), done = settings.reviewsDate === localDateKey() ? Math.max(0, Number(settings.reviewsToday || 0)) : 0;
+  updateDashboardStreakUI(document, settings, navigateTo);
+  if ($('today-progress-count')) $('today-progress-count').textContent = `${done} / ${goal}`;
+  const track = $('today-progress-track');
+  if (track) { track.setAttribute('aria-valuemax', String(goal)); track.setAttribute('aria-valuenow', String(Math.min(done, goal))); const fill = track.querySelector('span'); if (fill) fill.style.width = `${Math.min(100, Math.round(done / goal * 100))}%`; }
+  if ($('stats-today-count')) $('stats-today-count').textContent = `${done}/${goal} today`;
+  const input = $('daily-goal-input'); if (input && document.activeElement !== input) input.value = String(goal);
 }
 
-function currentSmartReminderPlan(settingsOverride = {}, now = new Date()) {
-  const settings = { ...driveSync.getSettings(), ...settingsOverride };
-  const { reviewsToday, dailyGoal, currentStreak, bankedFreezes } = getStreakSummary(settings, now);
-  const practiceWords = getScheduledPracticeWords(driveSync);
-  const dueCount = buildScheduledPracticeSession(practiceWords, settings, { now }).wordCount;
-  return buildReminderSchedule({
-    courseName: 'Vocabulary',
-    practiceRoute: practiceWords.length ? 'review' : 'dashboard',
-    preferredTime: settings.reminderTime || '19:00',
-    smartTiming: settings.smartReminderEnabled !== false,
-    streakReminderEnabled: settings.streakReminderEnabled !== false,
-    reviewMoments: settings.reviewStartMoments || [],
-    practiceWords,
-    dueCount,
-    reviewsToday,
-    dailyGoal,
-    streak: currentStreak,
-    bankedFreezes,
-    now
-  });
+function currentSmartReminderPlan(override = {}, now = new Date()) {
+  const s = { ...driveSync.getSettings(), ...override }, { reviewsToday, dailyGoal, currentStreak, bankedFreezes, streakSafeToday } = getStreakSummary(s, now), practiceWords = getScheduledPracticeWords(driveSync);
+  return buildReminderSchedule({ courseName: 'Vocabulary', practiceRoute: practiceWords.length ? 'review' : 'dashboard', preferredTime: s.reminderTime || '19:00', smartTiming: s.smartReminderEnabled !== false, streakReminderEnabled: s.streakReminderEnabled !== false, reviewMoments: s.reviewStartMoments || [], practiceWords, dueCount: buildScheduledPracticeSession(practiceWords, s, { now }).wordCount, reviewsToday, dailyGoal, streak: currentStreak, bankedFreezes, streakSafeToday, now });
 }
 
 function rememberStudyStart(now = new Date()) {
-  const settings = driveSync.getSettings();
-  if (settings.reviewsDate !== localDateKey(now) || !(Number(settings.reviewsToday) > 0)) return;
-  const previous = Array.isArray(settings.reviewStartMoments) ? settings.reviewStartMoments : [];
-  const next = appendStudyMoment(previous, now);
-  if (next.join('|') !== previous.join('|')) driveSync.updateSettings({ reviewStartMoments: next }, { silent: true });
+  const s = driveSync.getSettings(); if (s.reviewsDate !== localDateKey(now) || !(Number(s.reviewsToday) > 0)) return;
+  const prev = Array.isArray(s.reviewStartMoments) ? s.reviewStartMoments : [], next = appendStudyMoment(prev, now);
+  if (next.join('|') !== prev.join('|')) driveSync.updateSettings({ reviewStartMoments: next }, { silent: true });
 }
 
 async function refreshSmartReminder({ requestPermission = false, settingsOverride = {} } = {}) {
   if (!supportsReminders()) return { status: 'android-only', plan: null };
-  const settings = { ...driveSync.getSettings(), ...settingsOverride };
-  if (!settings.reminderEnabled) {
-    await cancelDailyReminder();
-    return { status: 'disabled', plan: null };
-  }
+  if (!({ ...driveSync.getSettings(), ...settingsOverride }).reminderEnabled) { await cancelDailyReminder(); return { status: 'disabled', plan: null }; }
   const plan = currentSmartReminderPlan(settingsOverride);
-  const streakPlan = plan.streakPlan;
-  const practiceReadyPlan = plan.practiceReadyPlan;
-  const result = await scheduleDailyReminder({ ...plan, streakPlan, practiceReadyPlan, requestPermission });
-  return { ...result, plan, streakPlan, practiceReadyPlan };
+  return { ...(await scheduleDailyReminder({ ...plan, streakPlan: plan.streakPlan, practiceReadyPlan: plan.practiceReadyPlan, requestPermission })), plan, streakPlan: plan.streakPlan, practiceReadyPlan: plan.practiceReadyPlan };
 }
 
 function queueSmartReminderRefresh({ requestPermission = false } = {}) {
   if (!supportsReminders()) return;
   if (requestPermission) pendingReminderPermissionRequest = true;
   globalThis.clearTimeout(reminderRefreshTimer);
-  reminderRefreshTimer = globalThis.setTimeout(() => {
-    const shouldRequest = pendingReminderPermissionRequest;
-    pendingReminderPermissionRequest = false;
-    refreshSmartReminder({ requestPermission: shouldRequest }).catch(error => console.warn('Smart reminder refresh failed.', error));
-  }, 400);
+  reminderRefreshTimer = globalThis.setTimeout(() => { const req = pendingReminderPermissionRequest; pendingReminderPermissionRequest = false; refreshSmartReminder({ requestPermission: req }).catch(err => console.warn('Smart reminder refresh failed.', err)); }, 400);
 }
 
 function setupEngagementSystem() {
-  const modal = document.getElementById('engagement-settings-modal');
-  const reminderEnabled = document.getElementById('reminder-enabled');
-  const smartReminderEnabled = document.getElementById('smart-reminder-enabled');
-  const streakReminderEnabled = document.getElementById('streak-reminder-enabled');
-  const reminderTime = document.getElementById('reminder-time');
-  const soundEnabled = document.getElementById('sound-enabled');
-  const routineGoal = document.getElementById('routine-daily-goal');
-  const sessionSize = document.getElementById('routine-session-size');
-  const deliveryStatus = document.getElementById('reminder-delivery-status');
-  const helper = document.getElementById('reminder-helper');
-  const save = document.getElementById('btn-save-engagement-settings');
-  if (!modal || !reminderEnabled || !smartReminderEnabled || !streakReminderEnabled || !reminderTime || !soundEnabled || !routineGoal || !helper || !save) return;
-
-  const remindersAvailable = supportsReminders();
-  const deliveryMessage = result => {
-    if (result.status === 'permission-required') return 'Notifications are blocked. Allow KeepVocab notifications in Android settings, then save your routine.';
-    if (result.status === 'channel-blocked') return 'Practice reminders are blocked. Enable the Practice reminders category in Android settings.';
-    if (result.status === 'unavailable') return 'The notification service is unavailable. Install the latest Android build.';
-    if (result.status === 'test-sent') return 'Test sent. Check your notification shade for KeepVocab.';
-    if (result.status === 'test-scheduled') return result.exactAlarm === 'granted'
-      ? 'Test scheduled for one minute from now. Press Home or close the app, then check your notifications.'
-      : 'Background test saved. Press Home or close the app. Android may delay it beyond one minute; allow precise timing for a timed test.';
-    return `${result.pendingCount || 0} reminders scheduled. ${result.exactAlarm === 'granted' ? 'Precise timing is allowed.' : 'Android may delay delivery. Allow precise timing for reminders closer to your chosen time.'}`;
-  };
-  const updateDeliveryStatus = async () => {
-    if (!remindersAvailable) return;
-    try { deliveryStatus.textContent = deliveryMessage(await getReminderStatus()); }
-    catch (error) { deliveryStatus.textContent = error.message || 'Cannot check notification delivery.'; }
-  };
-  document.getElementById('android-reminder-settings').hidden = !remindersAvailable;
-  document.getElementById('android-reminder-note').hidden = !remindersAvailable;
-  if (remindersAvailable) {
-    document.getElementById('routine-description').textContent = 'Let Sprig learn your weekday and weekend rhythm. Reach your daily goal to keep your streak safe.';
-    document.getElementById('routine-mascot').src = 'assets/keepvocab-sprig-reminder.webp';
-  }
+  const modal = $('engagement-settings-modal'), remEn = $('reminder-enabled'), smartEn = $('smart-reminder-enabled'), streakEn = $('streak-reminder-enabled'), remTime = $('reminder-time'), soundEn = $('sound-enabled'), goalIn = $('routine-daily-goal'), sizeIn = $('routine-session-size'), status = $('reminder-delivery-status'), helper = $('reminder-helper'), save = $('btn-save-engagement-settings');
+  if (!modal || !remEn || !smartEn || !streakEn || !remTime || !soundEn || !goalIn || !helper || !save) return;
+  const hasRem = supportsReminders();
+  const deliveryMsg = r => ({
+    'permission-required': 'Notifications are blocked. Allow KeepVocab notifications in Android settings, then save your routine.',
+    'channel-blocked': 'Practice reminders are blocked. Enable the Practice reminders category in Android settings.',
+    unavailable: 'The notification service is unavailable. Install the latest Android build.',
+    'test-sent': 'Test sent. Check your notification shade for KeepVocab.',
+    'test-scheduled': r.exactAlarm === 'granted' ? 'Test scheduled for one minute from now. Press Home or close the app, then check your notifications.' : 'Background test saved. Press Home or close the app. Android may delay it beyond one minute; allow precise timing for a timed test.'
+  }[r.status] || `${r.pendingCount || 0} reminders scheduled. ${r.exactAlarm === 'granted' ? 'Precise timing is allowed.' : 'Android may delay delivery. Allow precise timing for reminders closer to your chosen time.'}`);
+  const updateDelivery = async () => { if (!hasRem) return; try { status.textContent = deliveryMsg(await getReminderStatus()); } catch (e) { status.textContent = e.message || 'Cannot check notification delivery.'; } };
+  $('android-reminder-settings').hidden = $('android-reminder-note').hidden = !hasRem;
+  if (hasRem) { $('routine-description').textContent = 'Let Sprig learn your weekday and weekend rhythm. Three exercises protect your streak, or fewer if your goal is lower.'; $('routine-mascot').src = 'assets/keepvocab-sprig-reminder.webp'; }
   const updateHelper = () => {
-    if (!remindersAvailable) { helper.textContent = 'Your goal and sound preferences are saved on this device.'; return; }
-    if (!reminderEnabled.checked) {
-      helper.textContent = 'Reminders are off. Your progress and app sounds still work normally.';
-      return;
-    }
-    const plan = currentSmartReminderPlan({
-      reminderTime: normalizeReminderTime(reminderTime.value),
-      smartReminderEnabled: smartReminderEnabled.checked,
-      streakReminderEnabled: streakReminderEnabled.checked,
-      dailyGoal: Number(routineGoal.value)
-    });
-    const streakPlan = plan.streakPlan;
-    const practiceReadyPlan = plan.practiceReadyPlan;
-    const learnedTime = smartReminderEnabled.checked && plan.time !== normalizeReminderTime(reminderTime.value);
-    const timingCopy = !smartReminderEnabled.checked
-      ? 'Fixed timing is active.'
-      : learnedTime
-        ? 'Timing learned separately for weekdays and weekends.'
-        : 'Smart timing will learn after three study days; your preferred time is used for now.';
-    helper.textContent = `Next plan: ${formatReminderTime(plan.time)} · ${plan.title}. ${timingCopy}${practiceReadyPlan ? ` Practice-ready alert at ${formatReminderTime(practiceReadyPlan.time)} (${practiceReadyPlan.summary}).` : ''}${streakPlan ? ` Streak protection is planned for ${formatReminderTime(streakPlan.time)} if your goal is still unfinished that day.` : ''}`;
+    if (!hasRem) { helper.textContent = 'Your goal and sound preferences are saved on this device.'; return; }
+    if (!remEn.checked) { helper.textContent = 'Reminders are off. Your progress and app sounds still work normally.'; return; }
+    const norm = normalizeReminderTime(remTime.value), plan = currentSmartReminderPlan({ reminderTime: norm, smartReminderEnabled: smartEn.checked, streakReminderEnabled: streakEn.checked, dailyGoal: Number(goalIn.value) });
+    const timing = !smartEn.checked ? 'Fixed timing is active.' : plan.time !== norm ? 'Timing learned separately for weekdays and weekends.' : 'Smart timing will learn after three study days; your preferred time is used for now.';
+    helper.textContent = `Next plan: ${formatReminderTime(plan.time)} · ${plan.title}. ${timing}${plan.practiceReadyPlan ? ` Practice-ready alert at ${formatReminderTime(plan.practiceReadyPlan.time)} (${plan.practiceReadyPlan.summary}).` : ''}${plan.streakPlan ? ` Streak protection is planned for ${formatReminderTime(plan.streakPlan.time)} if your streak still needs practice.` : ''}`;
   };
-
-  const updateTimeState = () => {
-    reminderTime.disabled = !reminderEnabled.checked;
-    smartReminderEnabled.disabled = !reminderEnabled.checked;
-    streakReminderEnabled.disabled = !reminderEnabled.checked;
-    updateHelper();
-  };
-
+  const syncTime = () => { remTime.disabled = smartEn.disabled = streakEn.disabled = !remEn.checked; updateHelper(); };
   const openSettings = ({ enableReminders = false } = {}) => {
-    const settings = driveSync.getSettings();
-    reminderEnabled.checked = enableReminders || Boolean(settings.reminderEnabled);
-    smartReminderEnabled.checked = settings.smartReminderEnabled !== false;
-    streakReminderEnabled.checked = settings.streakReminderEnabled !== false;
-    reminderTime.value = normalizeReminderTime(settings.reminderTime || '19:00');
-    soundEnabled.checked = settings.soundEnabled !== false;
-    routineGoal.value = Math.max(1, Math.min(200, Math.round(Number(settings.dailyGoal) || 20)));
-    sessionSize.value = Math.max(5, Math.min(50, Math.round(Number(settings.practiceSessionSize) || 20)));
-    updateTimeState();
-    modal.classList.add('active');
-    if (remindersAvailable && reminderEnabled.checked) {
-      refreshSmartReminder({ requestPermission: true })
-        .catch(() => {})
-        .finally(() => updateDeliveryStatus());
-    } else {
-      updateDeliveryStatus();
-    }
+    const s = driveSync.getSettings();
+    remEn.checked = enableReminders || Boolean(s.reminderEnabled); smartEn.checked = s.smartReminderEnabled !== false; streakEn.checked = s.streakReminderEnabled !== false;
+    remTime.value = normalizeReminderTime(s.reminderTime || '19:00'); soundEn.checked = s.soundEnabled !== false;
+    goalIn.value = Math.max(1, Math.min(200, Math.round(Number(s.dailyGoal) || 20))); sizeIn.value = Math.max(5, Math.min(50, Math.round(Number(s.practiceSessionSize) || 20)));
+    syncTime(); modal.classList.add('active');
+    if (hasRem && remEn.checked) refreshSmartReminder({ requestPermission: true }).catch(() => {}).finally(updateDelivery); else updateDelivery();
   };
-
   const closeSettings = () => modal.classList.remove('active');
-
-  reminderEnabled.addEventListener('change', updateTimeState);
-  smartReminderEnabled.addEventListener('change', updateHelper);
-  streakReminderEnabled.addEventListener('change', updateHelper);
-  reminderTime.addEventListener('input', updateHelper);
-  routineGoal.addEventListener('input', updateHelper);
-  document.getElementById('btn-test-reminder').addEventListener('click', async event => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    try { deliveryStatus.textContent = deliveryMessage(await sendTestReminder()); }
-    catch (error) { deliveryStatus.textContent = error.message || 'Could not send a test notification.'; }
-    finally { button.disabled = false; }
-  });
-  document.getElementById('btn-test-background-reminder').addEventListener('click', async event => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    try { deliveryStatus.textContent = deliveryMessage(await sendTestReminder({ delaySeconds: 60 })); }
-    catch (error) { deliveryStatus.textContent = error.message || 'Could not schedule a background test.'; }
-    finally { button.disabled = false; }
-  });
-  document.getElementById('btn-reminder-system-settings').addEventListener('click', async () => {
-    try {
-      await openReminderSettings();
-      await refreshSmartReminder();
-      await updateDeliveryStatus();
-    } catch (error) { deliveryStatus.textContent = error.message; }
-  });
-  document.getElementById('btn-reminder-exact-settings').addEventListener('click', async () => {
-    try {
-      await openReminderSettings({ exactAlarms: true });
-      await refreshSmartReminder();
-      await updateDeliveryStatus();
-    } catch (error) { deliveryStatus.textContent = error.message; }
-  });
-  document.addEventListener('click', event => {
-    const control = event.target.closest('button, a');
-    if (!control) return;
+  remEn.addEventListener('change', syncTime); [smartEn, streakEn].forEach(c => c.addEventListener('change', updateHelper)); [remTime, goalIn].forEach(c => c.addEventListener('input', updateHelper));
+  for (const [id, opts, fail] of [['btn-test-reminder', undefined, 'Could not send a test notification.'], ['btn-test-background-reminder', { delaySeconds: 60 }, 'Could not schedule a background test.']]) {
+    $(id).addEventListener('click', async e => { const b = e.currentTarget; b.disabled = true; try { status.textContent = deliveryMsg(await sendTestReminder(opts)); } catch (err) { status.textContent = err.message || fail; } finally { b.disabled = false; } });
+  }
+  for (const [id, opts] of [['btn-reminder-system-settings', undefined], ['btn-reminder-exact-settings', { exactAlarms: true }]]) {
+    $(id).addEventListener('click', async () => { try { await openReminderSettings(opts); await refreshSmartReminder(); await updateDelivery(); } catch (err) { status.textContent = err.message; } });
+  }
+  document.addEventListener('click', e => {
+    const control = e.target.closest('button, a'); if (!control) return;
     if (control.id === 'btn-open-engagement-settings' || control.id === 'settings-routine') openSettings();
     if (control.id === 'settings-notifications') openSettings({ enableReminders: true });
     if (control.id === 'btn-close-engagement-settings' || control.id === 'btn-cancel-engagement-settings') closeSettings();
   });
-
   save.addEventListener('click', async () => {
-    if (!routineGoal.reportValidity() || !sessionSize.reportValidity()) return;
-    const enabled = remindersAvailable && reminderEnabled.checked;
-    const time = normalizeReminderTime(reminderTime.value);
-    const smartTiming = smartReminderEnabled.checked;
-    save.disabled = true;
-    save.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving…';
+    if (!goalIn.reportValidity() || !sizeIn.reportValidity()) return;
+    const enabled = hasRem && remEn.checked, time = normalizeReminderTime(remTime.value), smartTiming = smartEn.checked;
+    save.disabled = true; save.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving…';
     helper.textContent = enabled ? 'Requesting notification access and scheduling your reminder…' : 'Saving your routine…';
     try {
-      driveSync.updateSettings({
-        ...(remindersAvailable ? {
-          reminderEnabled: enabled,
-          smartReminderEnabled: smartTiming,
-          streakReminderEnabled: streakReminderEnabled.checked,
-          reminderTime: time
-        } : {}),
-        soundEnabled: soundEnabled.checked,
-        dailyGoal: Number(routineGoal.value),
-        practiceSessionSize: Number(sessionSize.value)
-      });
-      const result = !remindersAvailable ? { status: 'sound-only' } : enabled
-        ? await refreshSmartReminder({ requestPermission: true })
-        : (await cancelDailyReminder(), { status: 'disabled' });
-      if (['permission-required', 'channel-blocked', 'unavailable'].includes(result.status)) {
-        deliveryStatus.textContent = deliveryMessage(result);
-        helper.textContent = 'Your routine is saved. Resolve notification access above to receive reminders.';
-        return;
-      }
-      closeSettings();
-      if (['dashboard', 'settings'].includes(currentView)) navigateTo(currentView);
-      const message = result.status === 'scheduled'
-        ? `${smartTiming ? 'Smart' : 'Daily'} reminder set for ${formatReminderTime(result.plan?.time || time)}.${result.exactAlarm !== 'granted' ? ' Android may delay delivery.' : ''}`
-        : result.status === 'permission-required'
-          ? 'Reminder saved. Enable notification permission in system settings to receive it.'
-          : result.status === 'android-only'
-            ? 'Routine saved. Reminders are available in the installed Android app.'
-          : result.status === 'sound-only'
-            ? 'Routine saved.'
-          : enabled
-            ? 'Routine saved.'
-            : 'Daily reminder turned off.';
-      showToast(message);
-    } catch (error) {
-      helper.textContent = error.message || 'The reminder could not be scheduled on this device.';
-      showToast(helper.textContent, 'error');
-    } finally {
-      save.disabled = false;
-      save.innerHTML = '<i class="fa-solid fa-check"></i> Save routine';
-    }
+      driveSync.updateSettings({ ...(hasRem ? { reminderEnabled: enabled, smartReminderEnabled: smartTiming, streakReminderEnabled: streakEn.checked, reminderTime: time } : {}), soundEnabled: soundEn.checked, dailyGoal: Number(goalIn.value), practiceSessionSize: Number(sizeIn.value) });
+      const res = !hasRem ? { status: 'sound-only' } : enabled ? await refreshSmartReminder({ requestPermission: true }) : (await cancelDailyReminder(), { status: 'disabled' });
+      if (['permission-required', 'channel-blocked', 'unavailable'].includes(res.status)) { status.textContent = deliveryMsg(res); helper.textContent = 'Your routine is saved. Resolve notification access above to receive reminders.'; return; }
+      closeSettings(); if (['dashboard', 'settings'].includes(currentView)) navigateTo(currentView);
+      const msgs = { scheduled: `${smartTiming ? 'Smart' : 'Daily'} reminder set for ${formatReminderTime(res.plan?.time || time)}.${res.exactAlarm !== 'granted' ? ' Android may delay delivery.' : ''}`, 'permission-required': 'Reminder saved. Enable notification permission in system settings to receive it.', 'android-only': 'Routine saved. Reminders are available in the installed Android app.', 'sound-only': 'Routine saved.' };
+      showToast(msgs[res.status] || (enabled ? 'Routine saved.' : 'Daily reminder turned off.'));
+    } catch (err) { helper.textContent = err.message || 'The reminder could not be scheduled on this device.'; showToast(helper.textContent, 'error'); }
+    finally { save.disabled = false; save.innerHTML = '<i class="fa-solid fa-check"></i> Save routine'; }
   });
-
-  // Refresh at local-day boundaries and after the app resumes, so yesterday's
-  // goal and streak never keep today's alarms alive after practice.
   let reminderDay = localDateKey();
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-      const today = localDateKey();
-      if (today !== reminderDay) {
-        reminderDay = today;
-        driveSync.ensureStreakProtection();
-        updateDashboardDerivedState();
-        if (['dashboard', 'stats', 'settings'].includes(currentView)) navigateTo(currentView);
-      }
-      queueSmartReminderRefresh();
-      if (modal.classList.contains('active')) updateDeliveryStatus();
-    }
-  });
+  const checkNewDay = views => {
+    const today = localDateKey(); if (today === reminderDay) return false;
+    reminderDay = today; driveSync.ensureStreakProtection(); updateDashboardDerivedState();
+    if (views.includes(currentView)) navigateTo(currentView); return true;
+  };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkNewDay(['dashboard', 'stats', 'settings']); queueSmartReminderRefresh(); if (modal.classList.contains('active')) updateDelivery(); } });
   window.addEventListener('focus', queueSmartReminderRefresh);
-  globalThis.setInterval(() => {
-    const today = localDateKey();
-    if (today === reminderDay) return;
-    reminderDay = today;
-    driveSync.ensureStreakProtection();
-    updateDashboardDerivedState();
-    if (currentView === 'dashboard') navigateTo('dashboard');
-    queueSmartReminderRefresh();
-  }, 60_000);
-  const settings = driveSync.getSettings();
-  if (remindersAvailable && settings.reminderEnabled) {
-    refreshSmartReminder().catch(error => console.warn('Smart reminder restore failed.', error));
-  }
+  globalThis.setInterval(() => { if (checkNewDay(['dashboard'])) queueSmartReminderRefresh(); }, 60_000);
+  if (hasRem && driveSync.getSettings().reminderEnabled) refreshSmartReminder().catch(err => console.warn('Smart reminder restore failed.', err));
 }
 
 function navigateTo(viewName) {
-  dismissComboCelebration();
-  const navigationId = ++navigationRevision;
-  if (viewName === 'daily' || viewName === 'weak') {
-    viewName = 'review';
-    if (location.hash === '#daily' || location.hash === '#weak') history.replaceState(null, '', '#review');
-  }
+  dismissComboCelebration(); const navId = ++navigationRevision;
+  if (viewName === 'daily' || viewName === 'weak') { viewName = 'review'; if (location.hash === '#daily' || location.hash === '#weak') history.replaceState(null, '', '#review'); }
   if (viewName === 'challenge') viewName = 'choose';
-  if (!['dashboard', 'review', 'library', 'stats', 'spelling', 'choose', 'visual', 'match', 'flashcards', 'context', 'sentence', 'useit', 'speaking', 'settings'].includes(viewName)) viewName = 'dashboard';
-  if (currentView === 'match' && viewName !== 'match') teardownMatchSprintMode();
-  if (currentView === 'speaking' && viewName !== 'speaking') teardownSpeakingMode();
-  if (currentView === 'useit' && viewName !== 'useit') teardownUseItMode();
-  if (currentView === 'review' && viewName !== 'review') teardownDailySessionMode();
-  currentView = viewName;
-  if (location.hash !== `#${viewName}`) history.pushState(null, '', `#${viewName}`);
+  if (!VIEWS[viewName] && viewName !== 'dashboard') viewName = 'dashboard';
+  if (currentView !== viewName) TEARDOWNS[currentView]?.();
+  currentView = viewName; if (location.hash !== `#${viewName}`) history.pushState(null, '', `#${viewName}`);
   document.body.classList.toggle('speaking-view', viewName === 'speaking');
   document.body.classList.toggle('dashboard-view', viewName === 'dashboard');
-  document.body.classList.toggle('immersive-view', ['review', 'spelling', 'choose', 'visual', 'match', 'flashcards', 'context', 'sentence', 'useit', 'library', 'stats', 'settings'].includes(viewName));
-  const activeMonthLabel = document.getElementById('active-month-label');
-  if (activeMonthLabel) activeMonthLabel.textContent = driveSync.getActiveNotebook().replace(/ Vocabulary$/, '');
-
-  document.querySelectorAll('.nav-link-item').forEach(link => {
-    const isActive = link.getAttribute('data-view') === viewName;
-    link.classList.toggle('active', isActive);
-    if (isActive) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
-  });
-
-  const container = document.getElementById('view-container');
-  if (!container) return;
-
-  if (viewName === 'review') {
-    renderDailySessionMode(container, navigateTo);
-
-  } else if (viewName === 'library') {
-    renderLibraryView(container, navigateTo);
-  } else if (viewName === 'stats') {
-    renderStatsView(container, navigateTo);
-  } else if (viewName === 'spelling') {
-    renderSpellingMode(container, navigateTo);
-  } else if (viewName === 'choose') {
-    renderChooseWordMode(container, navigateTo);
-  } else if (viewName === 'visual') {
-    renderVisualMatchMode(container, navigateTo);
-  } else if (viewName === 'match') {
-    renderMatchSprintMode(container, navigateTo);
-  } else if (viewName === 'flashcards') {
-    renderFlashcardsMode(container, navigateTo);
-  } else if (viewName === 'context') {
-    renderContextQuizMode(container, navigateTo);
-  } else if (viewName === 'sentence') {
-    renderSentenceBuilderMode(container, navigateTo);
-  } else if (viewName === 'useit') {
-    renderUseItMode(container, navigateTo);
-  } else if (viewName === 'speaking') {
-    renderSpeakingMode(container, navigateTo);
-  } else if (viewName === 'settings') {
-    renderSettingsView(container, navigateTo);
-  } else {
-    renderDashboardView(container, navigateTo);
-    updateDashboardDerivedState();
-  }
-  window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-  container.classList.remove('view-enter');
+  document.body.classList.toggle('immersive-view', IMMERSIVE.includes(viewName));
+  if ($('active-month-label')) $('active-month-label').textContent = driveSync.getActiveNotebook().replace(/ Vocabulary$/, '');
+  document.querySelectorAll('.nav-link-item').forEach(l => { const a = l.getAttribute('data-view') === (viewName === 'quick' ? 'review' : viewName); l.classList.toggle('active', a); a ? l.setAttribute('aria-current', 'page') : l.removeAttribute('aria-current'); });
+  const container = $('view-container'); if (!container) return;
+  if (VIEWS[viewName]) VIEWS[viewName](container, navigateTo); else { renderDashboardView(container, navigateTo); updateDashboardDerivedState(); }
+  window.scrollTo({ top: 0, left: 0, behavior: 'auto' }); container.classList.remove('view-enter');
   if (viewEnterTimer) window.clearTimeout(viewEnterTimer);
-  requestAnimationFrame(() => {
-    container.classList.add('view-enter');
-    viewEnterTimer = window.setTimeout(() => container.classList.remove('view-enter'), 200);
-  });
+  requestAnimationFrame(() => { container.classList.add('view-enter'); viewEnterTimer = window.setTimeout(() => container.classList.remove('view-enter'), 200); });
   if (driveSync.getSettings().translationLanguage === 'uk') {
-    void backfillLibraryTranslations(getActivePracticeWords(driveSync)).then(count => {
-      if (count && navigationId === navigationRevision && currentView === viewName && viewName === 'library'
-        && !container.querySelector('#library-edit-form') && !container.contains(document.activeElement)) navigateTo('library');
-    }).catch(error => console.warn('Translation hints could not be prepared.', error));
+    void backfillLibraryTranslations(getActivePracticeWords(driveSync)).then(n => { if (n && navId === navigationRevision && currentView === viewName && viewName === 'library' && !container.querySelector('#library-edit-form') && !container.contains(document.activeElement)) navigateTo('library'); }).catch(err => console.warn('Translation hints could not be prepared.', err));
   }
 }
 
-function setupNavigation() {
-  document.querySelectorAll('.nav-link-item').forEach(link => {
-    link.addEventListener('click', (e) => {
-      e.preventDefault();
-      const view = link.getAttribute('data-view');
-      if (location.hash === `#${view}`) navigateTo(view);
-      else location.hash = view;
-    });
-  });
-}
-
+const setupNavigation = () => document.querySelectorAll('.nav-link-item').forEach(l => l.addEventListener('click', e => { e.preventDefault(); const v = l.getAttribute('data-view'); location.hash === `#${v}` ? navigateTo(v) : (location.hash = v); }));
 
 function setupDriveBackupModal() {
-  const modal = document.getElementById('drive-auth-modal');
-  const btnOpen = document.getElementById('btn-open-drive-auth');
-  const btnClose = document.getElementById('btn-close-modal');
-  const btnOAuth = document.getElementById('btn-modal-oauth');
-  const btnSyncNow = document.getElementById('btn-sync-drive-now');
-  const btnDisconnect = document.getElementById('btn-disconnect-drive');
-  const status = document.getElementById('drive-auth-status');
-  const nativeAuthorization = usesNativeGoogleAuthorization();
-
-  btnOpen.addEventListener('click', () => {
-    status.textContent = '';
-    modal.classList.add('active');
-  });
-  btnClose.addEventListener('click', () => modal.classList.remove('active'));
-
+  const modal = $('drive-auth-modal'), btnOAuth = $('btn-modal-oauth'), btnSync = $('btn-sync-drive-now'), status = $('drive-auth-status');
+  $('btn-open-drive-auth').addEventListener('click', () => { status.textContent = ''; modal.classList.add('active'); });
+  $('btn-close-modal').addEventListener('click', () => modal.classList.remove('active'));
   btnOAuth.addEventListener('click', async () => {
-    const original = btnOAuth.innerHTML;
-    btnOAuth.disabled = true;
-    btnOAuth.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Waiting for Google…';
-    status.textContent = nativeAuthorization
-      ? 'Choose the Google account that will store your KeepVocab backup.'
-      : 'Complete authorization in the Google dialog.';
-    document.getElementById('pill-syncing').style.display = 'inline-flex';
+    const orig = btnOAuth.innerHTML; btnOAuth.disabled = true; btnOAuth.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Waiting for Google…';
+    status.textContent = usesNativeGoogleAuthorization() ? 'Choose the Google account that will store your KeepVocab backup.' : 'Complete authorization in the Google dialog.';
+    $('pill-syncing').style.display = 'inline-flex';
     try {
-      const result = await driveSync.connectGoogleDrive();
-      updateDashboardDerivedState();
-      queueSmartReminderRefresh();
-      syncedDriveRevision = driveChangeRevision;
-      lastAutomaticDriveSyncAt = Date.now();
-      status.textContent = `Backed up ${result.totalWords} words across ${result.months} monthly files in “${result.folderName}”.`;
-      showToast('Google Drive connected. The current screen was left untouched.');
-    } catch (error) {
-      renderConnectionState();
-      status.textContent = error.message;
-      showToast(error.message, 'error');
-    } finally {
-      btnOAuth.disabled = false;
-      btnOAuth.innerHTML = original;
-    }
+      const r = await driveSync.connectGoogleDrive(); updateDashboardDerivedState(); queueSmartReminderRefresh(); syncedDriveRevision = driveChangeRevision; lastAutomaticDriveSyncAt = Date.now();
+      status.textContent = `Backed up ${r.totalWords} words across ${r.months} monthly files in “${r.folderName}”.`; showToast('Google Drive connected. The current screen was left untouched.');
+    } catch (e) { renderConnectionState(); status.textContent = e.message; showToast(e.message, 'error'); } finally { btnOAuth.disabled = false; btnOAuth.innerHTML = orig; }
   });
-
-  btnSyncNow.addEventListener('click', async () => {
-    const original = btnSyncNow.innerHTML;
-    btnSyncNow.disabled = true;
-    btnSyncNow.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Syncing…';
+  btnSync.addEventListener('click', async () => {
+    const orig = btnSync.innerHTML; btnSync.disabled = true; btnSync.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Syncing…';
     try {
-      const revisionAtStart = driveChangeRevision;
-      const result = await runDriveSync();
-      syncedDriveRevision = Math.max(syncedDriveRevision, revisionAtStart);
-      lastAutomaticDriveSyncAt = Date.now();
-      status.textContent = `Synchronized ${result.totalWords} words across ${result.months} monthly files.`;
-      showToast('Google Drive backup is up to date. Your current screen was not refreshed.');
-    } catch (error) {
-      status.textContent = error.message;
-      showToast(error.message, 'error');
-    } finally {
-      btnSyncNow.disabled = false;
-      btnSyncNow.innerHTML = original;
-    }
+      const rev = driveChangeRevision, r = await runDriveSync(); syncedDriveRevision = Math.max(syncedDriveRevision, rev); lastAutomaticDriveSyncAt = Date.now();
+      status.textContent = `Synchronized ${r.totalWords} words across ${r.months} monthly files.`; showToast('Google Drive backup is up to date. Your current screen was not refreshed.');
+    } catch (e) { status.textContent = e.message; showToast(e.message, 'error'); } finally { btnSync.disabled = false; btnSync.innerHTML = orig; }
   });
-
-  btnDisconnect.addEventListener('click', () => {
-    driveSync.disconnectGoogleDrive();
-    markDriveDirty(false);
-    renderConnectionState();
-    status.textContent = 'Google Drive disconnected. The local cache remains available on this device.';
-    showToast('Google Drive disconnected.');
-  });
+  $('btn-disconnect-drive').addEventListener('click', () => { driveSync.disconnectGoogleDrive(); markDriveDirty(false); renderConnectionState(); status.textContent = 'Google Drive disconnected. The local cache remains available on this device.'; showToast('Google Drive disconnected.'); });
 }
 
 let automaticSyncTimer = null;
 let driveChangeRevision = driveSync.storage?.getItem?.('keepvocab_drive_dirty') ? 1 : 0;
-let syncedDriveRevision = 0;
-let lastAutomaticDriveSyncAt = 0;
-let automaticSyncRunning = false;
-let driveResumeRunning = false;
-
-function markDriveDirty(dirty) {
-  try {
-    if (dirty) driveSync.storage?.setItem?.('keepvocab_drive_dirty', '1');
-    else driveSync.storage?.removeItem?.('keepvocab_drive_dirty');
-  } catch { /* ignore storage quota errors */ }
-}
+let syncedDriveRevision = 0, lastAutomaticDriveSyncAt = 0, automaticSyncRunning = false, driveResumeRunning = false;
+function markDriveDirty(dirty) { try { dirty ? driveSync.storage?.setItem?.('keepvocab_drive_dirty', '1') : driveSync.storage?.removeItem?.('keepvocab_drive_dirty'); } catch { /* ignore */ } }
 
 async function runDriveSync() {
   document.getElementById('pill-syncing').style.display = 'inline-flex';
-  try {
-    const result = await driveSync.syncGoogleDrive();
-    markDriveDirty(false);
-    updateDashboardDerivedState();
-    queueSmartReminderRefresh();
-    return result;
-  } catch (error) {
-    const auth = driveSync.getDriveStatus();
-    const transient = driveSync.isTransientNetworkError?.(error) && !driveSync.isInteractiveAuthError?.(error);
-    driveSync.setDriveStatus({ isConnected: auth.isConnected, remembered: auth.remembered, lastError: transient ? null : error.message });
-    renderConnectionState();
-    throw error;
-  } finally {
-    document.getElementById('pill-syncing').style.display = 'none';
-  }
+  try { const result = await driveSync.syncGoogleDrive(); markDriveDirty(false); updateDashboardDerivedState(); queueSmartReminderRefresh(); return result; }
+  catch (error) {
+    const auth = driveSync.getDriveStatus(), transient = driveSync.isTransientNetworkError?.(error) && !driveSync.isInteractiveAuthError?.(error);
+    driveSync.setDriveStatus({ isConnected: auth.isConnected, remembered: auth.remembered, lastError: transient ? null : error.message }); renderConnectionState(); throw error;
+  } finally { document.getElementById('pill-syncing').style.display = 'none'; }
 }
-
-function hasPendingDriveChanges() {
-  return driveChangeRevision > syncedDriveRevision;
-}
-
-function canRunAutomaticDriveSync() {
-  const auth = driveSync.getDriveStatus();
-  return Boolean(auth.isConnected || auth.remembered) && globalThis.navigator?.onLine !== false;
-}
-
+function hasPendingDriveChanges() { return driveChangeRevision > syncedDriveRevision; }
+function canRunAutomaticDriveSync() { const a = driveSync.getDriveStatus(); return Boolean(a.isConnected || a.remembered) && globalThis.navigator?.onLine !== false; }
 function scheduleAutomaticDriveSync() {
   if (!canRunAutomaticDriveSync() || !hasPendingDriveChanges() || automaticSyncTimer || automaticSyncRunning || driveResumeRunning) return;
-  const delay = backgroundSyncDelay(lastAutomaticDriveSyncAt);
-  automaticSyncTimer = window.setTimeout(flushAutomaticDriveSync, delay);
+  automaticSyncTimer = window.setTimeout(flushAutomaticDriveSync, backgroundSyncDelay(lastAutomaticDriveSyncAt));
 }
-
 async function flushAutomaticDriveSync({ pullRemote = false } = {}) {
   automaticSyncTimer = null;
   if (!canRunAutomaticDriveSync() || automaticSyncRunning || driveResumeRunning || (!pullRemote && !hasPendingDriveChanges())) return;
-  const revisionAtStart = driveChangeRevision;
-  automaticSyncRunning = true;
-  // Failed renewals also count as attempts, avoiding a tight retry loop while
-  // the remembered account needs confirmation or the network is unavailable.
-  lastAutomaticDriveSyncAt = Date.now();
-  try {
-    await runDriveSync();
-    syncedDriveRevision = Math.max(syncedDriveRevision, revisionAtStart);
-    if (!hasPendingDriveChanges()) markDriveDirty(false);
-    lastAutomaticDriveSyncAt = Date.now();
-  } catch (error) {
-    console.warn('Automatic Drive backup failed.', error);
-  } finally {
-    automaticSyncRunning = false;
-    if (hasPendingDriveChanges()) scheduleAutomaticDriveSync();
-  }
+  const rev = driveChangeRevision; automaticSyncRunning = true; lastAutomaticDriveSyncAt = Date.now();
+  try { await runDriveSync(); syncedDriveRevision = Math.max(syncedDriveRevision, rev); if (!hasPendingDriveChanges()) markDriveDirty(false); lastAutomaticDriveSyncAt = Date.now(); }
+  catch (error) { console.warn('Automatic Drive backup failed.', error); }
+  finally { automaticSyncRunning = false; if (hasPendingDriveChanges()) scheduleAutomaticDriveSync(); }
 }
-
 function setupAutomaticDriveBackup() {
-  window.addEventListener('keepvocab:data-changed', () => {
-    updateDashboardDerivedState();
-    queueSmartReminderRefresh();
-    driveChangeRevision += 1;
-    markDriveDirty(true);
-    scheduleAutomaticDriveSync();
-  });
-  window.addEventListener('storage', event => {
-    if (!['keepvocab_words_db', 'keepvocab_settings', 'keepvocab_drive_tombstones'].includes(event?.key)) return;
-    updateDashboardDerivedState();
-    queueSmartReminderRefresh();
-    driveChangeRevision += 1;
-    markDriveDirty(true);
-    scheduleAutomaticDriveSync();
-  });
-  window.addEventListener('online', () => {
-    resumeRememberedDriveConnection();
-    scheduleAutomaticDriveSync();
-  });
-  window.addEventListener('pagehide', () => {
-    if (!hasPendingDriveChanges() || !canRunAutomaticDriveSync()) return;
-    if (automaticSyncTimer) {
-      window.clearTimeout(automaticSyncTimer);
-      automaticSyncTimer = null;
-    }
-    void flushAutomaticDriveSync();
-  });
+  const onChange = () => { updateDashboardDerivedState(); queueSmartReminderRefresh(); driveChangeRevision += 1; markDriveDirty(true); scheduleAutomaticDriveSync(); };
+  window.addEventListener('keepvocab:data-changed', onChange);
+  window.addEventListener('storage', e => { if (['keepvocab_words_db', 'keepvocab_settings', 'keepvocab_drive_tombstones'].includes(e?.key)) onChange(); });
+  window.addEventListener('online', () => { resumeRememberedDriveConnection(); scheduleAutomaticDriveSync(); });
+  window.addEventListener('pagehide', () => { if (!hasPendingDriveChanges() || !canRunAutomaticDriveSync()) return; if (automaticSyncTimer) { window.clearTimeout(automaticSyncTimer); automaticSyncTimer = null; } void flushAutomaticDriveSync(); });
   window.setInterval(scheduleAutomaticDriveSync, DRIVE_SYNC_MIN_INTERVAL_MS);
 }
-
-// Download progress and goals saved on other devices when the app returns to
-// the foreground or stays open, even if this device has nothing new to upload.
 function pullRemoteProgress({ resumed = false } = {}) {
-  if (!canRunAutomaticDriveSync() || automaticSyncRunning || driveResumeRunning) return;
-  if (!shouldPullFromDrive(lastAutomaticDriveSyncAt, Date.now(), { resumed })) return;
-  if (automaticSyncTimer) {
-    window.clearTimeout(automaticSyncTimer);
-    automaticSyncTimer = null;
-  }
+  if (!canRunAutomaticDriveSync() || automaticSyncRunning || driveResumeRunning || !shouldPullFromDrive(lastAutomaticDriveSyncAt, Date.now(), { resumed })) return;
+  if (automaticSyncTimer) { window.clearTimeout(automaticSyncTimer); automaticSyncTimer = null; }
   flushAutomaticDriveSync({ pullRemote: true });
 }
 
 function waitForGoogleIdentity(timeoutMs = 6_000) {
   if (usesNativeGoogleAuthorization() || globalThis.google?.accounts?.oauth2) return Promise.resolve(true);
-  return new Promise(resolve => {
-    const startedAt = Date.now();
-    const check = () => {
-      if (globalThis.google?.accounts?.oauth2) resolve(true);
-      else if (Date.now() - startedAt >= timeoutMs) resolve(false);
-      else window.setTimeout(check, 150);
-    };
-    check();
-  });
+  return new Promise(resolve => { const t0 = Date.now(); const check = () => globalThis.google?.accounts?.oauth2 ? resolve(true) : Date.now() - t0 >= timeoutMs ? resolve(false) : window.setTimeout(check, 150); check(); });
 }
 
 async function resumeRememberedDriveConnection() {
-  if (driveResumeRunning) return;
-  renderConnectionState();
-  const auth = driveSync.getDriveStatus();
-  if (!auth.remembered || auth.isConnected) return;
-  driveResumeRunning = true;
-  const syncingPill = document.getElementById('pill-syncing');
-  if (syncingPill) syncingPill.style.display = 'inline-flex';
+  if (driveResumeRunning) return; renderConnectionState();
+  const auth = driveSync.getDriveStatus(); if (!auth.remembered || auth.isConnected) return;
+  driveResumeRunning = true; if ($('pill-syncing')) $('pill-syncing').style.display = 'inline-flex';
   try {
     if (!(await waitForGoogleIdentity())) return;
-    await driveSync.resumeGoogleDrive();
-    markDriveDirty(false);
-    updateDashboardDerivedState();
-    queueSmartReminderRefresh();
-    syncedDriveRevision = driveChangeRevision;
-    lastAutomaticDriveSyncAt = Date.now();
-  } catch (error) {
-    console.warn('Drive background renewal is waiting for account confirmation or connectivity.', error);
-  } finally {
-    driveResumeRunning = false;
-    renderConnectionState();
-  }
+    await driveSync.resumeGoogleDrive(); markDriveDirty(false); updateDashboardDerivedState(); queueSmartReminderRefresh();
+    syncedDriveRevision = driveChangeRevision; lastAutomaticDriveSyncAt = Date.now();
+  } catch (err) { console.warn('Drive background renewal is waiting for account confirmation or connectivity.', err); }
+  finally { driveResumeRunning = false; renderConnectionState(); }
 }
 
 function renderConnectionState() {
-  const banner = document.getElementById('keep-banner-card');
-  const auth = driveSync.getDriveStatus();
-  const title = document.getElementById('banner-text-title');
-  const subtitle = document.getElementById('banner-text-sub');
-  const icon = document.getElementById('banner-icon-el');
-  const connectedPill = document.getElementById('pill-connected');
-  const syncingPill = document.getElementById('pill-syncing');
-  const offlinePill = document.getElementById('pill-offline');
-  const openButton = document.getElementById('btn-open-drive-auth');
-  const connectButton = document.getElementById('btn-modal-oauth');
-  const connectedActions = document.getElementById('drive-connected-actions');
-  banner.hidden = !auth.lastError;
-
-  const autoActive = Boolean(auth.autoBackupActive ?? (auth.isConnected || (auth.remembered && !auth.lastError)));
-  if (autoActive) {
-    banner.className = 'keep-banner connected';
-    icon.innerHTML = '<i class="fa-solid fa-circle-check"></i>';
-    title.textContent = 'Google Drive backup active';
-    subtitle.textContent = `${auth.email || 'Google account'} · “${auth.folderName}” · Auto-sync on · Last sync ${auth.lastSynced ? new Date(auth.lastSynced).toLocaleString() : 'pending'}.`;
-    connectedPill.style.display = 'inline-flex';
-    offlinePill.style.display = 'none';
-    openButton.innerHTML = '<i class="fa-solid fa-gear"></i> Manage Sync';
-  } else {
-    banner.className = 'keep-banner disconnected';
-    icon.innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i>';
-    title.textContent = auth.remembered ? 'Google Drive needs confirmation' : 'Google Drive backup is off';
-    subtitle.textContent = auth.lastError || 'Connect Drive to back up monthly vocabulary files and restore them after reinstalling.';
-    connectedPill.style.display = 'none';
-    offlinePill.style.display = 'inline-flex';
-    openButton.innerHTML = auth.remembered
-      ? '<i class="fa-brands fa-google-drive"></i> Reconnect Drive'
-      : '<i class="fa-brands fa-google-drive"></i> Connect Drive';
-  }
-  syncingPill.style.display = 'none';
-  if (connectButton) connectButton.hidden = autoActive;
-  if (connectedActions) connectedActions.hidden = !autoActive;
-
-  const lastSync = document.getElementById('stat-last-sync');
-  const syncLabel = document.getElementById('sync-time-label');
-  if (lastSync) lastSync.textContent = auth.lastSynced ? new Date(auth.lastSynced).toLocaleString() : 'Not backed up';
-  if (syncLabel) syncLabel.textContent = autoActive ? 'Drive active' : 'Drive off';
+  const banner = $('keep-banner-card'), auth = driveSync.getDriveStatus(), active = Boolean(auth.autoBackupActive ?? (auth.isConnected || (auth.remembered && !auth.lastError)));
+  banner.hidden = !auth.lastError; banner.className = `keep-banner ${active ? 'connected' : 'disconnected'}`;
+  $('banner-icon-el').innerHTML = `<i class="fa-solid ${active ? 'fa-circle-check' : 'fa-cloud-arrow-up'}"></i>`;
+  $('banner-text-title').textContent = active ? 'Google Drive backup active' : auth.remembered ? 'Google Drive needs confirmation' : 'Google Drive backup is off';
+  $('banner-text-sub').textContent = active ? `${auth.email || 'Google account'} · “${auth.folderName}” · Auto-sync on · Last sync ${auth.lastSynced ? new Date(auth.lastSynced).toLocaleString() : 'pending'}.` : auth.lastError || 'Connect Drive to back up monthly vocabulary files and restore them after reinstalling.';
+  $('pill-connected').style.display = active ? 'inline-flex' : 'none'; $('pill-offline').style.display = active ? 'none' : 'inline-flex'; $('pill-syncing').style.display = 'none';
+  $('btn-open-drive-auth').innerHTML = active ? '<i class="fa-solid fa-gear"></i> Manage Sync' : `<i class="fa-brands fa-google-drive"></i> ${auth.remembered ? 'Reconnect Drive' : 'Connect Drive'}`;
+  if ($('btn-modal-oauth')) $('btn-modal-oauth').hidden = active; if ($('drive-connected-actions')) $('drive-connected-actions').hidden = !active;
+  if ($('stat-last-sync')) $('stat-last-sync').textContent = auth.lastSynced ? new Date(auth.lastSynced).toLocaleString() : 'Not backed up';
+  if ($('sync-time-label')) $('sync-time-label').textContent = active ? 'Drive active' : 'Drive off';
 }
 
 function setupMonthDropdown() {
-  const btn = document.getElementById('month-dropdown-btn');
-  const menu = document.getElementById('month-menu');
-  const label = document.getElementById('active-month-label');
-
-  if (!btn || !menu) return;
-  const notebooks = driveSync.getNotebooks();
-  const activeNotebook = driveSync.getActiveNotebook();
-  label.textContent = activeNotebook.replace(/ Vocabulary$/, '');
-  menu.innerHTML = notebooks.map(notebook => {
-    const option = document.createElement('div');
-    option.className = 'month-option';
-    option.dataset.notebook = notebook.name;
-    option.textContent = notebook.name;
-    return option.outerHTML;
-  }).join('');
-
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    menu.classList.toggle('active');
-  });
-
+  const btn = $('month-dropdown-btn'), menu = $('month-menu'), label = $('active-month-label'); if (!btn || !menu) return;
+  label.textContent = driveSync.getActiveNotebook().replace(/ Vocabulary$/, '');
+  menu.replaceChildren(...driveSync.getNotebooks().map(nb => el('div', { className: 'month-option', dataset: { notebook: nb.name }, text: nb.name, onClick: () => {
+    driveSync.setActiveNotebook(nb.name); label.textContent = nb.name.replace(/ Vocabulary$/, ''); menu.classList.remove('active');
+    if (['dashboard', 'library', 'stats'].includes(currentView)) navigateTo(currentView);
+    showToast(`Active vocabulary month changed to “${nb.name}”.`);
+  } })));
+  btn.addEventListener('click', e => { e.stopPropagation(); menu.classList.toggle('active'); });
   document.addEventListener('click', () => menu.classList.remove('active'));
-
-  menu.querySelectorAll('.month-option').forEach(opt => {
-    opt.addEventListener('click', () => {
-      const notebook = opt.getAttribute('data-notebook');
-      driveSync.setActiveNotebook(notebook);
-      label.textContent = notebook.replace(/ Vocabulary$/, '');
-      menu.classList.remove('active');
-      if (['dashboard', 'library', 'stats'].includes(currentView)) navigateTo(currentView);
-      showToast(`Active vocabulary month changed to “${notebook}”.`);
-    });
-  });
 }
 
 function setupKeyboardShortcuts() {
-  const openers = new WeakMap();
-  const focusable = modal => [...modal.querySelectorAll('button, input, textarea, select, a[href], [tabindex]')]
-    .filter(element => !element.disabled && element.tabIndex >= 0 && element.getClientRects().length);
+  const openers = new WeakMap(), focusable = m => [...m.querySelectorAll('button, input, textarea, select, a[href], [tabindex]')].filter(n => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length);
   for (const modal of document.querySelectorAll('.modal-backdrop')) {
     new MutationObserver(() => {
       if (modal.classList.contains('active')) {
-        if (!openers.has(modal)) {
-          openers.set(modal, document.activeElement);
-          if (!modal.contains(document.activeElement)) (focusable(modal).find(element => element.matches('input, textarea, select')) || focusable(modal)[0])?.focus();
-        }
-      } else {
-        const opener = openers.get(modal);
-        openers.delete(modal);
-        if (opener?.isConnected) opener.focus();
-      }
+        if (!openers.has(modal)) { openers.set(modal, document.activeElement); if (!modal.contains(document.activeElement)) (focusable(modal).find(n => n.matches('input, textarea, select')) || focusable(modal)[0])?.focus(); }
+      } else { const op = openers.get(modal); openers.delete(modal); if (op?.isConnected) op.focus(); }
     }).observe(modal, { attributes: true, attributeFilter: ['class'] });
   }
-  document.addEventListener('keydown', (e) => {
+  document.addEventListener('keydown', e => {
     const modal = [...document.querySelectorAll('.modal-backdrop.active')].at(-1);
     if (modal && e.key === 'Tab') {
-      const controls = focusable(modal);
-      const first = controls[0], last = controls.at(-1);
-      if (!controls.length) { e.preventDefault(); return; }
-      if (!modal.contains(document.activeElement) || (e.shiftKey && document.activeElement === first) || (!e.shiftKey && document.activeElement === last)) {
-        e.preventDefault();(e.shiftKey ? last : first).focus();
-      }
+      const list = focusable(modal), first = list[0], last = list.at(-1); if (!list.length) return e.preventDefault();
+      if (!modal.contains(document.activeElement) || (e.shiftKey && document.activeElement === first) || (!e.shiftKey && document.activeElement === last)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
       return;
     }
-    if (modal && e.key === 'Escape') {
-      modal.classList.remove('active');
-      return;
-    }
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
-
-    if (e.key === 'Escape') {
-      document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('active'));
-    }
+    if (modal && e.key === 'Escape') { modal.classList.remove('active'); return; }
+    if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) && !document.activeElement.isContentEditable && e.key === 'Escape') document.querySelectorAll('.modal-backdrop').forEach(m => m.classList.remove('active'));
   });
 }
 
 function setupRemoteProgressRefresh() {
+  const resumeOrPull = () => { const a = driveSync.getDriveStatus(); if (a.remembered && !a.isConnected) void resumeRememberedDriveConnection(); else pullRemoteProgress({ resumed: true }); };
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) {
-      if (hasPendingDriveChanges() && canRunAutomaticDriveSync()) {
-        if (automaticSyncTimer) {
-          window.clearTimeout(automaticSyncTimer);
-          automaticSyncTimer = null;
-        }
-        void flushAutomaticDriveSync();
-      }
-      return;
-    }
-    const auth = driveSync.getDriveStatus();
-    if (auth.remembered && !auth.isConnected) {
-      void resumeRememberedDriveConnection();
-      return;
-    }
-    pullRemoteProgress({ resumed: true });
+    if (!document.hidden) return resumeOrPull();
+    if (hasPendingDriveChanges() && canRunAutomaticDriveSync()) { if (automaticSyncTimer) { window.clearTimeout(automaticSyncTimer); automaticSyncTimer = null; } void flushAutomaticDriveSync(); }
   });
-  window.addEventListener('focus', () => {
-    const auth = driveSync.getDriveStatus();
-    if (auth.remembered && !auth.isConnected) {
-      void resumeRememberedDriveConnection();
-      return;
-    }
-    pullRemoteProgress({ resumed: true });
-  });
-  window.setInterval(() => {
-    if (!document.hidden) pullRemoteProgress();
-  }, DRIVE_SYNC_MIN_INTERVAL_MS);
-  if (driveSync.getDriveStatus().isConnected) {
-    pullRemoteProgress({ resumed: true });
-  }
+  window.addEventListener('focus', resumeOrPull);
+  window.setInterval(() => { if (!document.hidden) pullRemoteProgress(); }, DRIVE_SYNC_MIN_INTERVAL_MS);
+  if (driveSync.getDriveStatus().isConnected) pullRemoteProgress({ resumed: true });
 }

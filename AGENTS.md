@@ -37,19 +37,19 @@ To avoid unnecessary file reads, jump directly to the relevant module:
 
 - **Styles & Theme**
   - `css/styles.css` — Core design tokens (`:root`), layout, header/nav, Library cards (`.library-grid`, `.library-word-card`, `.library-meaning`), practice modes, Match Sprint (`.match-board`, `.match-tile`), and Today base styles.
-  - `css/polish.css` — Tactile 3D Duolingo/Brilliant-style surfaces, `.today-view` hero & quick-practice cards, `.library-view` card/action overrides, `.image-review` gallery, and `.image-training-table`.
+  - `css/polish.css` — Tactile 3D Duolingo/Brilliant-style surfaces, `.today-view` hero & quick-practice cards, `.library-view` card/action overrides, `.image-review` gallery.
 - **Views & UI Components (`js/components/`)**
   - `DashboardView.js` — Today view (`.today-view`, `.daily-workout-card`, `.practice-launchpad`, `.today-insights`).
   - `LibraryView.js` — Vocabulary library, grouped word cards (`wordCard`), meaning cards (`meaningCard`), inline meaning editor (`#library-edit-form`), image chooser, and `Fits meaning` / `Wrong meaning` feedback buttons.
   - `AddWordModal.js` — Single-word and bulk-word import modal, sense selection, and post-save image review hook (`reviewPreparedImages`, `saveImageFeedback`).
   - `ImageReview.js` — Interactive image chooser (`mountImageReview`) for confirming/replacing candidate images and emitting `imageReplacementLabels`.
   - `SettingsView.js` — App settings, Google Drive sync, Gemini/Pexels keys, local CLIP image model controls, and training dataset inspector.
-  - `DailySessionView.js`, `FlashcardMode.js`, `SpellingMode.js`, `ChooseWordMode.js`, `VisualMatchMode.js`, `MatchSprintMode.js`, `ContextMode.js`, `UseItMode.js`, `SpeakingView.js`, `StatsView.js` — Practice and stats screens.
+  - `DailySessionMode.js`, `FlashcardsMode.js`, `PracticeModes.js` (spelling + choose word), `VisualMatchMode.js`, `MatchSprintMode.js`, `ContextQuizMode.js`, `SentenceBuilderMode.js`, `UseItMode.js`, `SpeakingMode.js`, `StatsView.js` — Practice and stats screens; shared practice UI helpers live in `PracticeElements.js`.
 - **Services (`js/services/`)**
   - `imageLearning.js` — Local MobileCLIP worker RPC, `rankImagesLocally`, `recordImagePreference` (persists positive/negative labels and replaces prior positive entries when an image is changed), and `getImageLearningTrainingData`.
   - `imagePreferences.js` — Logistic-regression preference model (`fitPreferences`, `updatePreferenceModel`, `mergeImageLearning`, `encodeFeatures`/`decodeFeatures`).
-  - `imageChoicePolicy.js` — `canAutoSelectImage`, `imageChoiceGuidance`, and `imageReplacementLabels` (emits `'wrong'` for replaced image + `'good'` for newly chosen image).
+  - `imagePolicy.js` — `canAutoSelectImage`, image semantic gate, search budget,, `imageChoiceGuidance`, and `imageReplacementLabels` (emits `'wrong'` for replaced image + `'good'` for newly chosen image).
   - `imageSearch.js` — Multi-provider image search (`findRelevantImages`), scene generation (`prepareImageScenes`), `imageSelectionPatch`, and per-word `updateImageFeedback`.
   - `wordEntry.js` & `bulkWords.js` — Dictionary/AI lookup and `prepareWordsForLibrary` pipeline.
   - `driveSync.js` — LocalStorage persistence (`keepvocab_words`, `keepvocab_settings`) and Google Drive sync.
-  - `fsrs.js`, `dailySession.js`, `wordSelection.js`, `exerciseResult.js` — Spaced repetition scheduling and session selection.
+  - `srsEngine.js` (FSRS config + scheduling), `dailySession.js`, `wordSelection.js`, `exerciseResult.js` — Spaced repetition scheduling and session selection.

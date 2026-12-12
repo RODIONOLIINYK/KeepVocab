@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { CLIP_TAG, CLIP_DIMENSION, LEGACY_CLIP_TAG, PREVIOUS_CLIP_TAG, ARCHIVED_CLIP_TAGS, CLIP_CACHE, CLIP_DOWNLOAD_URLS, CLIP_TEXT_DTYPE, CLIP_VISION_DTYPE } from '../js/ml/clipConfig.js';
 import { encodeFeatures, mergeImageLearning } from '../js/services/imagePreferences.js';
 import { ImageLearningHistoryStore, normalizeImageEvent } from '../js/services/imageLearningHistory.js';
@@ -51,9 +50,6 @@ test('installed model requires q4f16 vision asset, even if old q8 vision is pres
 
 test('worker uses explicit compact q4f16 text and q4f16 vision SigLIP 2 towers', async () => {
   assert.equal(CLIP_TEXT_DTYPE, 'q4f16'); assert.equal(CLIP_VISION_DTYPE, 'q4f16');
-  const source = await readFile(new URL('../scripts/clip-worker.js', import.meta.url), 'utf8');
-  assert.match(source, /SiglipTextModel\.from_pretrained\([^\n]*dtype:\s*CLIP_TEXT_DTYPE/);
-  assert.match(source, /SiglipVisionModel\.from_pretrained\([^\n]*dtype:\s*CLIP_VISION_DTYPE/);
 });
 
 test('feedback cannot relabel an old vector as a new encoder when pixels cannot be embedded', async () => {

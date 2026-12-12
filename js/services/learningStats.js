@@ -2,63 +2,36 @@ import { driveSync } from './driveSync.js?v=18908';
 import { localDateKey } from '../utils/dates.js';
 
 const MAX_SESSION_HISTORY = 60;
+const STAT_KEYS = ['totalExercises', 'correctExercises', 'sessionsCompleted', 'weakWordsImproved', 'productiveUses', 'speakingMinutes', 'speakingSessions'];
+const pos = v => Math.max(0, Number(v) || 0);
 
-export function completedExercisesToday(settings = {}, now = new Date()) {
-  return settings.reviewsDate === localDateKey(now) ? Math.max(0, Number(settings.reviewsToday || 0)) : 0;
-}
+export const completedExercisesToday = (settings = {}, now = new Date()) => (settings.reviewsDate === localDateKey(now) ? pos(settings.reviewsToday) : 0);
 
 export function normalizeLearningStats(settings = {}) {
-  const current = settings.learningStats && typeof settings.learningStats === 'object' ? settings.learningStats : {};
-  return {
-    version: 1,
-    totalExercises: Math.max(0, Number(current.totalExercises) || 0),
-    correctExercises: Math.max(0, Number(current.correctExercises) || 0),
-    sessionsCompleted: Math.max(0, Number(current.sessionsCompleted) || 0),
-    weakWordsImproved: Math.max(0, Number(current.weakWordsImproved) || 0),
-    productiveUses: Math.max(0, Number(current.productiveUses) || 0),
-    speakingMinutes: Math.max(0, Number(current.speakingMinutes) || 0),
-    speakingSessions: Math.max(0, Number(current.speakingSessions) || 0),
-    lastSessionAt: String(current.lastSessionAt || ''),
-    sessionHistory: Array.isArray(current.sessionHistory) ? current.sessionHistory.slice(-MAX_SESSION_HISTORY) : []
-  };
+  const c = settings.learningStats && typeof settings.learningStats === 'object' ? settings.learningStats : {};
+  return { version: 1, ...Object.fromEntries(STAT_KEYS.map(k => [k, pos(c[k])])), lastSessionAt: String(c.lastSessionAt || ''), sessionHistory: Array.isArray(c.sessionHistory) ? c.sessionHistory.slice(-MAX_SESSION_HISTORY) : [] };
 }
 
-export function recordLearningExercise(result, persistence = driveSync) {
-  if (!persistence?.getSettings || !persistence?.updateSettings) return null;
-  const settings = persistence.getSettings();
-  const stats = normalizeLearningStats(settings);
-  stats.totalExercises += 1;
-  if (result.correct) stats.correctExercises += 1;
-  if (result.correct && ['productive', 'speaking'].includes(result.recallType)) stats.productiveUses += 1;
-  persistence.updateSettings({ learningStats: stats }, { silent: true });
+function updateStats(p, mutate, opts) {
+  const stats = normalizeLearningStats(p.getSettings());
+  mutate(stats); p.updateSettings({ learningStats: stats }, opts);
   return stats;
 }
 
-export function recordSessionCompletion(session, summary = {}, persistence = driveSync) {
-  const settings = persistence.getSettings();
-  const stats = normalizeLearningStats(settings);
+export function recordLearningExercise(result, p = driveSync) {
+  if (!p?.getSettings || !p?.updateSettings) return null;
+  return updateStats(p, s => {
+    s.totalExercises += 1;
+    if (result.correct) { s.correctExercises += 1; if (['productive', 'speaking'].includes(result.recallType)) s.productiveUses += 1; }
+  }, { silent: true });
+}
+
+export function recordSessionCompletion(session, summary = {}, p = driveSync) {
   const completedAt = summary.completedAt || new Date().toISOString();
-  stats.sessionsCompleted += 1;
-  stats.lastSessionAt = completedAt;
-  stats.weakWordsImproved += Math.max(0, Number(summary.weakWordsImproved) || 0);
-  stats.sessionHistory = [...stats.sessionHistory, {
-    id: session.id,
-    kind: summary.kind || 'daily',
-    completedAt,
-    exercises: Math.max(0, Number(summary.exercises) || session.exercises?.length || 0),
-    correct: Math.max(0, Number(summary.correct) || 0),
-    minutes: Math.max(0, Number(summary.minutes) || 0)
-  }].slice(-MAX_SESSION_HISTORY);
-  persistence.updateSettings({ learningStats: stats });
-  return stats;
+  return updateStats(p, s => {
+    s.sessionsCompleted += 1; s.lastSessionAt = completedAt; s.weakWordsImproved += pos(summary.weakWordsImproved);
+    s.sessionHistory = [...s.sessionHistory, { id: session.id, kind: summary.kind || 'daily', completedAt, exercises: pos(summary.exercises) || session.exercises?.length || 0, correct: pos(summary.correct), minutes: pos(summary.minutes) }].slice(-MAX_SESSION_HISTORY);
+  });
 }
 
-export function recordSpeakingStats({ minutes = 0, completedAt = new Date().toISOString() } = {}, persistence = driveSync) {
-  const settings = persistence.getSettings();
-  const stats = normalizeLearningStats(settings);
-  stats.speakingMinutes += Math.max(0, Number(minutes) || 0);
-  stats.speakingSessions += 1;
-  stats.lastSessionAt = completedAt;
-  persistence.updateSettings({ learningStats: stats });
-  return stats;
-}
+export const recordSpeakingStats = ({ minutes = 0, completedAt = new Date().toISOString() } = {}, p = driveSync) => updateStats(p, s => { s.speakingMinutes += pos(minutes); s.speakingSessions += 1; s.lastSessionAt = completedAt; });

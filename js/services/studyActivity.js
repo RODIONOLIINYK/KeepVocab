@@ -2,307 +2,164 @@ import { localDateKey } from '../utils/dates.js';
 
 export const MAX_STREAK_FREEZES = 2;
 export const STREAK_MILESTONES = Object.freeze([3, 7, 14, 21, 30, 50, 75, 100, 180, 365]);
+const DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const posInt = (v, min = 0) => Math.max(min, Math.round(Number(v) || 0));
+const goalOf = (v, fb = 20) => Math.max(1, Math.round(Number(v) || fb));
+const localNoon = (d = new Date()) => { const s = d instanceof Date ? d : new Date(d); return new Date(s.getFullYear(), s.getMonth(), s.getDate(), 12); };
+const shiftDate = (d, delta) => { const s = localNoon(d); s.setDate(s.getDate() + delta); return s; };
+const dateFromKey = key => { if (!DATE_KEY_RE.test(String(key || ''))) return null; const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d, 12); };
 
-const DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-
-function localNoon(date = new Date()) {
-  const source = date instanceof Date ? date : new Date(date);
-  return new Date(source.getFullYear(), source.getMonth(), source.getDate(), 12, 0, 0, 0);
-}
-
-function dateFromKey(key) {
-  if (!DATE_KEY_PATTERN.test(String(key || ''))) return null;
-  const [year, month, day] = key.split('-').map(Number);
-  return new Date(year, month - 1, day, 12, 0, 0, 0);
-}
-
-function shiftDate(date, deltaDays) {
-  const shifted = localNoon(date);
-  shifted.setDate(shifted.getDate() + deltaDays);
-  return shifted;
-}
-
-export function normalizedDateList(dates) {
-  return [...new Set((Array.isArray(dates) ? dates : [])
-    .map(value => String(value || '').trim())
-    .filter(value => DATE_KEY_PATTERN.test(value)))]
-    .sort((a, b) => a.localeCompare(b));
-}
-
-export function normalizedActivity(activity) {
-  return Object.fromEntries(Object.entries(activity && typeof activity === 'object' ? activity : {})
-    .filter(([date, count]) => DATE_KEY_PATTERN.test(date) && Number(count) > 0)
-    .sort(([a], [b]) => b.localeCompare(a))
-    .map(([date, count]) => [date, Math.max(0, Math.round(Number(count) || 0))]));
-}
+export const normalizedDateList = dates => [...new Set((Array.isArray(dates) ? dates : []).map(v => String(v || '').trim()).filter(v => DATE_KEY_RE.test(v)))].sort((a, b) => a.localeCompare(b));
+export const normalizedActivity = act => Object.fromEntries(Object.entries(act && typeof act === 'object' ? act : {}).filter(([d, c]) => DATE_KEY_RE.test(d) && Number(c) > 0).sort(([a], [b]) => b.localeCompare(a)).map(([d, c]) => [d, posInt(c)]));
 
 export function activityByDevice(settings) {
   const saved = settings?.exerciseActivityByDevice;
-  const shards = saved && typeof saved === 'object' && Object.keys(saved).length
-    ? Object.fromEntries(Object.entries(saved).map(([id, activity]) => [String(id), normalizedActivity(activity)]))
-    : Object.keys(normalizedActivity(settings?.reviewActivity)).length ? { legacy: normalizedActivity(settings.reviewActivity) } : {};
-  return shards;
+  if (saved && typeof saved === 'object' && Object.keys(saved).length) return Object.fromEntries(Object.entries(saved).map(([id, a]) => [String(id), normalizedActivity(a)]));
+  const legacy = normalizedActivity(settings?.reviewActivity);
+  return Object.keys(legacy).length ? { legacy } : {};
 }
 
 export function mergeActivityByDevice(localSettings, remoteSettings) {
   const merged = activityByDevice(localSettings);
-  for (const [deviceId, remoteActivity] of Object.entries(activityByDevice(remoteSettings))) {
-    const localActivity = merged[deviceId] || {};
-    const dates = [...new Set([...Object.keys(localActivity), ...Object.keys(remoteActivity)])];
-    merged[deviceId] = normalizedActivity(Object.fromEntries(dates
-      .map(date => [date, Math.max(Number(localActivity[date] || 0), Number(remoteActivity[date] || 0))])));
+  for (const [id, remote] of Object.entries(activityByDevice(remoteSettings))) {
+    const local = merged[id] || {}, dates = [...new Set([...Object.keys(local), ...Object.keys(remote)])];
+    merged[id] = normalizedActivity(Object.fromEntries(dates.map(d => [d, Math.max(Number(local[d] || 0), Number(remote[d] || 0))])));
   }
   return merged;
 }
 
 export function aggregateActivity(shards) {
   const totals = {};
-  for (const activity of Object.values(shards || {})) {
-    for (const [date, count] of Object.entries(activity || {})) totals[date] = Number(totals[date] || 0) + Number(count || 0);
-  }
+  for (const act of Object.values(shards || {})) for (const [d, c] of Object.entries(act || {})) totals[d] = Number(totals[d] || 0) + Number(c || 0);
   return normalizedActivity(totals);
 }
 
-export function streakFromActivity(activity, now = new Date(), freezeDates = [], dailyGoal = 1) {
-  const threshold = Math.max(1, Math.round(Number(dailyGoal) || 1));
-  const today = localDateKey(now);
-  const yesterdayDate = shiftDate(now, -1);
-  const yesterday = localDateKey(yesterdayDate);
-  const freezeSet = new Set(normalizedDateList(freezeDates));
-  let cursor = localNoon(now);
-  if (!(Number(activity?.[today]) >= threshold)) {
-    if (!(Number(activity?.[yesterday]) >= threshold) && !freezeSet.has(yesterday)) return 0;
-    cursor = yesterdayDate;
+// Keep each day's requirement independent of later edits to the exercise goal.
+// Older profiles used the full daily goal, so preserve that rule for unmarked history.
+export const streakTarget = goal => Math.min(3, goalOf(goal));
+
+export function mergeStreakTargets(...sources) {
+  const targets = {};
+  for (const source of sources) {
+    for (const [key, value] of Object.entries(source || {})) {
+      if (DATE_KEY_RE.test(key) && Number.isInteger(value) && value > 0) {
+        targets[key] = Math.min(targets[key] ?? Infinity, value);
+      }
+    }
   }
-  let streak = 0;
+  return targets;
+}
+
+export function targetsForToday(profile, now = new Date()) {
+  const key = localDateKey(now), saved = profile.streakTargets || {};
+  const target = Math.min(saved[key] || Infinity, streakTarget(profile.dailyGoal));
+  return saved[key] === target ? saved : { ...saved, [key]: target };
+}
+
+export function streakFromActivity(activity, now = new Date(), freezeDates = [], dailyGoal = 1, targets = {}) {
+  const threshold = goalOf(dailyGoal, 1), freezeSet = new Set(normalizedDateList(freezeDates));
+  const earned = key => Number(activity?.[key]) >= (targets[key] || threshold);
+  let cursor = localNoon(now), streak = 0;
+  if (!earned(localDateKey(now))) {
+    const yest = shiftDate(now, -1), yKey = localDateKey(yest);
+    if (!earned(yKey) && !freezeSet.has(yKey)) return 0;
+    cursor = yest;
+  }
   while (true) {
     const key = localDateKey(cursor);
-    if (Number(activity?.[key]) >= threshold) {
-      streak += 1;
-      cursor.setDate(cursor.getDate() - 1);
-      continue;
-    }
-    if (freezeSet.has(key)) {
-      cursor.setDate(cursor.getDate() - 1);
-      continue;
-    }
-    break;
+    if (earned(key)) streak += 1;
+    else if (!freezeSet.has(key)) break;
+    cursor.setDate(cursor.getDate() - 1);
   }
   return streak;
 }
 
-export function longestStreakFromActivity(activity = {}, freezeDates = [], storedBest = 0, dailyGoal = 1) {
-  const threshold = Math.max(1, Math.round(Number(dailyGoal) || 1));
-  const activeDates = Object.entries(activity && typeof activity === 'object' ? activity : {})
-    .filter(([date, count]) => DATE_KEY_PATTERN.test(date) && Number(count) >= threshold)
-    .map(([date]) => date);
-  const freezeSet = new Set(normalizedDateList(freezeDates));
-  const timeline = [...new Set([...activeDates, ...freezeSet])].sort((a, b) => a.localeCompare(b));
-  const activeSet = new Set(activeDates);
-  let best = Math.max(0, Math.round(Number(storedBest) || 0));
-  let current = 0;
-  let previousDate = null;
+export function longestStreakFromActivity(activity = {}, freezeDates = [], storedBest = 0, dailyGoal = 1, targets = {}) {
+  const threshold = goalOf(dailyGoal, 1), freezeSet = new Set(normalizedDateList(freezeDates));
+  const activeDates = Object.entries(activity && typeof activity === 'object' ? activity : []).filter(([d, c]) => DATE_KEY_RE.test(d) && Number(c) >= (targets[d] || threshold)).map(([d]) => d);
+  const activeSet = new Set(activeDates), timeline = [...new Set([...activeDates, ...freezeSet])].sort((a, b) => a.localeCompare(b));
+  let best = posInt(storedBest), cur = 0, prev = null;
   for (const key of timeline) {
-    const parsed = dateFromKey(key);
-    if (!parsed) continue;
-    if (previousDate) {
-      const expected = localDateKey(shiftDate(previousDate, 1));
-      if (expected !== key) current = 0;
-    }
-    if (activeSet.has(key)) {
-      current += 1;
-      if (current > best) best = current;
-    }
-    previousDate = parsed;
+    const parsed = dateFromKey(key); if (!parsed) continue;
+    if (prev && localDateKey(shiftDate(prev, 1)) !== key) cur = 0;
+    if (activeSet.has(key) && ++cur > best) best = cur;
+    prev = parsed;
   }
   return best;
 }
 
-export function bankedStreakFreezes(awards = [], usedDates = []) {
-  const earned = normalizedDateList(awards).length;
-  const used = normalizedDateList(usedDates).length;
-  return Math.max(0, Math.min(MAX_STREAK_FREEZES, earned - used));
+export const bankedStreakFreezes = (awards = [], used = []) => Math.max(0, Math.min(MAX_STREAK_FREEZES, normalizedDateList(awards).length - normalizedDateList(used).length));
+export const isFreezeAwardStreak = s => { const v = Math.max(0, Math.floor(Number(s) || 0)); return v === 3 || (v >= 7 && v % 7 === 0); };
+export function shouldAwardStreakFreeze(streak, todayKey, awards = [], used = []) {
+  if (!isFreezeAwardStreak(streak) || !DATE_KEY_RE.test(String(todayKey || ''))) return false;
+  const norm = normalizedDateList(awards);
+  return !norm.includes(todayKey) && bankedStreakFreezes(norm, used) < MAX_STREAK_FREEZES;
 }
-
-export function isFreezeAwardStreak(streak) {
-  const value = Math.max(0, Math.floor(Number(streak) || 0));
-  return value === 3 || (value >= 7 && value % 7 === 0);
-}
-
-export function shouldAwardStreakFreeze(streak, todayKey, awards = [], usedDates = []) {
-  if (!isFreezeAwardStreak(streak) || !DATE_KEY_PATTERN.test(String(todayKey || ''))) return false;
-  const normalizedAwards = normalizedDateList(awards);
-  if (normalizedAwards.includes(todayKey)) return false;
-  return bankedStreakFreezes(normalizedAwards, usedDates) < MAX_STREAK_FREEZES;
-}
-
-export function nextFreezeMilestone(streak, banked = 0) {
-  if (banked >= MAX_STREAK_FREEZES) return null;
-  const value = Math.max(0, Math.floor(Number(streak) || 0));
-  if (value < 3) return 3;
-  return (Math.floor(value / 7) + 1) * 7;
-}
+export const nextFreezeMilestone = (streak, banked = 0) => (banked >= MAX_STREAK_FREEZES ? null : Math.max(0, Math.floor(Number(streak) || 0)) < 3 ? 3 : (Math.floor(Math.max(0, Number(streak) || 0) / 7) + 1) * 7);
 
 export function autoApplyStreakFreezes(profile = {}, now = new Date()) {
-  const activity = profile?.reviewActivity || {};
-  const dailyGoal = Math.max(1, Math.round(Number(profile?.dailyGoal) || 20));
-  const awards = normalizedDateList(profile?.streakFreezeAwards);
-  const used = normalizedDateList(profile?.streakFreezeDates);
-  const usedSet = new Set(used);
-  const today = localDateKey(now);
-  const banked = bankedStreakFreezes(awards, used);
-  if (banked <= 0 || Number(activity[today]) >= dailyGoal) {
-    return { appliedDates: [], streakFreezeDates: used, changed: false };
-  }
-  const yesterdayKey = localDateKey(shiftDate(now, -1));
-  if (Number(activity[yesterdayKey]) >= dailyGoal || usedSet.has(yesterdayKey)) {
-    return { appliedDates: [], streakFreezeDates: used, changed: false };
-  }
+  const activity = profile?.reviewActivity || {}, goal = goalOf(profile?.dailyGoal);
+  const awards = normalizedDateList(profile?.streakFreezeAwards), used = normalizedDateList(profile?.streakFreezeDates), usedSet = new Set(used);
+  const noop = { appliedDates: [], streakFreezeDates: used, changed: false }, banked = bankedStreakFreezes(awards, used);
+  const targets = targetsForToday(profile, now);
+  const covered = k => Number(activity[k]) >= (targets[k] || goal) || usedSet.has(k);
+  if (banked <= 0 || covered(localDateKey(now)) || covered(localDateKey(shiftDate(now, -1)))) return noop;
   const gapDates = [];
-  for (let offset = 1; offset <= banked; offset += 1) {
-    const candidateDate = shiftDate(now, -offset);
-    const key = localDateKey(candidateDate);
-    if (Number(activity[key]) >= dailyGoal || usedSet.has(key)) break;
-    gapDates.push(key);
-  }
-  if (!gapDates.length) return { appliedDates: [], streakFreezeDates: used, changed: false };
-  const anchorDate = shiftDate(now, -(gapDates.length + 1));
-  const anchorKey = localDateKey(anchorDate);
-  const anchorHasSupport = Number(activity[anchorKey]) >= dailyGoal || usedSet.has(anchorKey);
-  if (!anchorHasSupport || streakFromActivity(activity, anchorDate, used, dailyGoal) <= 0) {
-    return { appliedDates: [], streakFreezeDates: used, changed: false };
-  }
-  const appliedDates = [...gapDates].reverse();
-  const nextUsed = normalizedDateList([...used, ...appliedDates]);
+  for (let i = 1; i <= banked; i++) { const k = localDateKey(shiftDate(now, -i)); if (covered(k)) break; gapDates.push(k); }
+  if (!gapDates.length) return noop;
+  const anchor = shiftDate(now, -(gapDates.length + 1));
+  if (!covered(localDateKey(anchor)) || streakFromActivity(activity, anchor, used, goal, targets) <= 0) return noop;
+  const appliedDates = [...gapDates].reverse(), nextUsed = normalizedDateList([...used, ...appliedDates]);
   return { appliedDates, streakFreezeDates: nextUsed, changed: nextUsed.length !== used.length };
 }
 
-export function isStreakMilestone(streak) {
-  const value = Math.max(0, Math.floor(Number(streak) || 0));
-  return STREAK_MILESTONES.includes(value) || (value > 365 && value % 100 === 0);
-}
+export const isStreakMilestone = s => { const v = Math.max(0, Math.floor(Number(s) || 0)); return STREAK_MILESTONES.includes(v) || (v > 365 && v % 100 === 0); };
 
 export function nextStreakMilestone(streak) {
-  const value = Math.max(0, Math.floor(Number(streak) || 0));
-  const target = STREAK_MILESTONES.find(item => item > value) || (Math.floor(value / 100) + 1) * 100;
-  const previous = [...STREAK_MILESTONES].reverse().find(item => item <= value) || 0;
-  const span = Math.max(1, target - previous);
-  const progressPercent = Math.min(100, Math.max(0, Math.round((value - previous) / span * 100)));
-  return {
-    target,
-    previous,
-    remaining: Math.max(1, target - value),
-    progressPercent
-  };
+  const v = Math.max(0, Math.floor(Number(streak) || 0));
+  const target = STREAK_MILESTONES.find(x => x > v) || (Math.floor(v / 100) + 1) * 100, previous = [...STREAK_MILESTONES].reverse().find(x => x <= v) || 0;
+  return { target, previous, remaining: Math.max(1, target - v), progressPercent: Math.min(100, Math.max(0, Math.round((v - previous) / Math.max(1, target - previous) * 100))) };
 }
 
-export function buildStreakWindow(activity = {}, freezeDates = [], { days = 7, dailyGoal = 20, now = new Date(), streak = null } = {}) {
-  const count = Math.max(1, Math.min(90, Math.floor(Number(days) || 7)));
-  const goal = Math.max(1, Math.round(Number(dailyGoal) || 20));
-  const freezeSet = new Set(normalizedDateList(freezeDates));
-  const activeStreak = streak == null ? streakFromActivity(activity, now, freezeDates, goal) : Math.max(0, Number(streak) || 0);
-  const todayKey = localDateKey(now);
-  return Array.from({ length: count }, (_, index) => {
-    const date = shiftDate(now, -(count - 1 - index));
-    const key = localDateKey(date);
-    const exercises = Math.max(0, Math.round(Number(activity?.[key]) || 0));
-    const isToday = key === todayKey;
-    const isGoalReached = exercises >= goal;
-    const isFrozen = !isGoalReached && freezeSet.has(key);
-    const status = isGoalReached ? 'goal'
-      : isFrozen ? 'frozen'
-        : isToday && activeStreak > 0 ? 'at-risk'
-          : exercises > 0 ? 'done'
-            : isToday ? 'today'
-              : 'missed';
-    const intensity = exercises === 0 ? 0
-      : isGoalReached ? 4
-        : exercises >= Math.ceil(goal * 0.6) ? 3
-          : exercises >= Math.ceil(goal * 0.25) ? 2
-            : 1;
-    const weekdayShort = date.toLocaleDateString(undefined, { weekday: 'short' });
-    return {
-      dateKey: key,
-      weekdayLabel: weekdayShort,
-      weekdayShort: weekdayShort.slice(0, 2),
-      weekdayNarrow: weekdayShort.slice(0, 1),
-      dayNumber: date.getDate(),
-      count: exercises,
-      isToday,
-      isFrozen,
-      isGoalReached,
-      status,
-      intensity
-    };
+export function buildStreakWindow(activity = {}, freezeDates = [], { days = 7, dailyGoal = 20, now = new Date(), streak = null, targets = {} } = {}) {
+  const count = Math.max(1, Math.min(90, Math.floor(Number(days) || 7))), goal = goalOf(dailyGoal);
+  const freezeSet = new Set(normalizedDateList(freezeDates)), todayKey = localDateKey(now);
+  const activeStreak = streak == null ? streakFromActivity(activity, now, freezeDates, goal, targets) : Math.max(0, Number(streak) || 0);
+  return Array.from({ length: count }, (_, i) => {
+    const date = shiftDate(now, -(count - 1 - i)), key = localDateKey(date), exercises = posInt(activity?.[key]);
+    const isToday = key === todayKey, isStreakDay = exercises >= (targets[key] || goal), isGoalReached = isStreakDay && exercises >= goal, isFrozen = !isStreakDay && freezeSet.has(key);
+    const status = isGoalReached ? 'goal' : isStreakDay ? 'streak' : isFrozen ? 'frozen' : isToday && activeStreak > 0 ? 'at-risk' : exercises > 0 ? 'done' : isToday ? 'today' : 'missed';
+    const intensity = !exercises ? 0 : isGoalReached ? 4 : exercises >= Math.ceil(goal * 0.6) ? 3 : exercises >= Math.ceil(goal * 0.25) ? 2 : 1;
+    const weekdayLabel = date.toLocaleDateString(undefined, { weekday: 'short' });
+    return { dateKey: key, weekdayLabel, weekdayShort: weekdayLabel.slice(0, 2), weekdayNarrow: weekdayLabel.slice(0, 1), dayNumber: date.getDate(), count: exercises, isToday, isFrozen, isGoalReached, isStreakDay, status, intensity };
   });
 }
 
-export function getStreakSummary(profile = {}, now = new Date()) {
-  const activity = profile?.reviewActivity || {};
-  const freezeDates = normalizedDateList(profile?.streakFreezeDates);
-  const freezeAwards = normalizedDateList(profile?.streakFreezeAwards);
-  const freezeSet = new Set(freezeDates);
-  const stats = currentStudyStats(profile, now);
-  const currentStreak = stats.dailyStreak;
-  const longestStreak = Math.max(currentStreak, stats.longestStreak || 0);
-  const dailyGoal = Math.max(1, Math.round(Number(profile?.dailyGoal) || 20));
-  const reviewsToday = stats.reviewsToday;
-  const practicedToday = reviewsToday > 0;
-  const goalReachedToday = reviewsToday >= dailyGoal;
-  const streakSafeToday = goalReachedToday && currentStreak > 0;
-  const atRisk = currentStreak > 0 && !goalReachedToday;
-  const bankedFreezes = bankedStreakFreezes(freezeAwards, freezeDates);
-  const yesterdayKey = localDateKey(shiftDate(now, -1));
-  const protectedYesterday = freezeSet.has(yesterdayKey) && !(Number(activity[yesterdayKey]) >= dailyGoal);
-  const milestone = nextStreakMilestone(currentStreak);
-  const nextFreezeAtStreak = nextFreezeMilestone(currentStreak, bankedFreezes);
-  const bestForBadges = Math.max(currentStreak, longestStreak);
-  const achievedMilestones = STREAK_MILESTONES.filter(item => bestForBadges >= item);
-  const weekWindow = buildStreakWindow(activity, freezeDates, { days: 7, dailyGoal, now, streak: currentStreak });
-  const monthWindow = buildStreakWindow(activity, freezeDates, { days: 28, dailyGoal, now, streak: currentStreak });
-  const activeDaysLast28 = monthWindow.filter(day => day.count > 0).length;
-  return {
-    currentStreak,
-    longestStreak,
-    dailyGoal,
-    reviewsToday,
-    practicedToday,
-    goalReachedToday,
-    streakSafeToday,
-    atRisk,
-    bankedFreezes,
-    maxFreezes: MAX_STREAK_FREEZES,
-    freezeDates,
-    protectedYesterday,
-    nextMilestone: milestone.target,
-    daysToMilestone: milestone.remaining,
-    milestoneProgressPercent: milestone.progressPercent,
-    nextFreezeAtStreak,
-    achievedMilestones,
-    activeDaysLast28,
-    weekWindow,
-    monthWindow
-  };
+export function currentStudyStats(profile = {}, now = new Date()) {
+  const activity = profile.reviewActivity || {}, goal = goalOf(profile.dailyGoal), freezeDates = normalizedDateList(profile.streakFreezeDates);
+  const targets = targetsForToday(profile, now);
+  const today = localDateKey(now), hasAct = Object.keys(activity).length > 0;
+  const legacyActive = [today, localDateKey(shiftDate(now, -1))].includes(profile.lastReviewDate);
+  const dailyStreak = hasAct ? streakFromActivity(activity, now, freezeDates, goal, targets) : legacyActive ? Math.max(0, Number(profile.dailyStreak) || 0) : 0;
+  return { dailyStreak, longestStreak: Math.max(dailyStreak, longestStreakFromActivity(activity, freezeDates, profile.longestStreak, goal, targets)), reviewsToday: hasAct ? Number(activity[today] || 0) : profile.reviewsDate === today ? Number(profile.reviewsToday || 0) : 0, reviewsDate: today };
 }
 
-export function currentStudyStats(profile = {}, now = new Date()) {
-  const activity = profile.reviewActivity || {};
-  const dailyGoal = Math.max(1, Math.round(Number(profile.dailyGoal) || 20));
-  const freezeDates = normalizedDateList(profile.streakFreezeDates);
-  const today = localDateKey(now);
-  const yesterdayKey = localDateKey(shiftDate(now, -1));
-  const legacyActive = [today, yesterdayKey].includes(profile.lastReviewDate);
-  const dailyStreak = Object.keys(activity).length
-    ? streakFromActivity(activity, now, freezeDates, dailyGoal)
-    : legacyActive ? Math.max(0, Number(profile.dailyStreak) || 0) : 0;
-  const longestStreak = Math.max(
-    dailyStreak,
-    longestStreakFromActivity(activity, freezeDates, profile.longestStreak, dailyGoal)
-  );
+export function getStreakSummary(profile = {}, now = new Date()) {
+  const activity = profile?.reviewActivity || {}, freezeDates = normalizedDateList(profile?.streakFreezeDates), stats = currentStudyStats(profile, now);
+  const currentStreak = stats.dailyStreak, longestStreak = Math.max(currentStreak, stats.longestStreak || 0), dailyGoal = goalOf(profile?.dailyGoal);
+  const reviewsToday = stats.reviewsToday, goalReachedToday = reviewsToday >= dailyGoal, bankedFreezes = bankedStreakFreezes(normalizedDateList(profile?.streakFreezeAwards), freezeDates);
+  const milestone = nextStreakMilestone(currentStreak);
+  const targets = targetsForToday(profile, now), target = targets[localDateKey(now)];
+  const streakRemaining = Math.max(0, target - reviewsToday);
+  const monthWindow = buildStreakWindow(activity, freezeDates, { days: 28, dailyGoal, now, streak: currentStreak, targets });
+  const weekWindow = monthWindow.slice(-7);
   return {
-    dailyStreak,
-    longestStreak,
-    reviewsToday: Object.keys(activity).length ? Number(activity[today] || 0) : profile.reviewsDate === today ? Number(profile.reviewsToday || 0) : 0,
-    reviewsDate: today
+    currentStreak, longestStreak, dailyGoal, reviewsToday, practicedToday: reviewsToday > 0, goalReachedToday,
+    streakTarget: target, streakRemaining, streakSafeToday: !streakRemaining, atRisk: currentStreak > 0 && streakRemaining > 0,
+    activeDaysLast7: weekWindow.filter(day => day.count > 0).length,
+    bankedFreezes, maxFreezes: MAX_STREAK_FREEZES, freezeDates, protectedYesterday: weekWindow.at(-2).isFrozen,
+    nextMilestone: milestone.target, daysToMilestone: milestone.remaining, milestoneProgressPercent: milestone.progressPercent,
+    nextFreezeAtStreak: nextFreezeMilestone(currentStreak, bankedFreezes), achievedMilestones: STREAK_MILESTONES.filter(x => Math.max(currentStreak, longestStreak) >= x),
+    activeDaysLast28: monthWindow.filter(d => d.count > 0).length, weekWindow, monthWindow
   };
 }

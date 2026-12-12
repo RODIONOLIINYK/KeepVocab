@@ -181,7 +181,7 @@ The v8 decision threshold (0.42794) was selected on validation. The move to v8 c
 
 The v8 model is exported as a **45.3 MB FP16 ONNX encoder** with its tokenizer and learned scorer. No fitting or recalibration occurs during export. The earlier v7 deployment verified agreement on all 390 validation and 384 test decisions in the WASM worker at its selected app threshold; this is deployment parity, not a fresh accuracy benchmark.
 
-[Current v8 model card](models/meaning-minilm-v8/README.md) · [Scoring implementation](js/services/meaningReferenceFeatures.js) · [Inference worker](scripts/meaning-worker.js) · [Historical v7 inference verification](docs/meaning-model-inference.md)
+[Current v8 model card](models/meaning-minilm-v8/README.md) · [Scoring implementation](js/services/meaningText.js) · [Inference worker](scripts/meaning-worker.js)
 
 ## 2. Vision-language image ranking
 
@@ -214,7 +214,7 @@ A label-preserving augmentation diagnostic on 24 original images found median or
 
 The project subsequently adopted compact SigLIP2 and selected its eligibility threshold using validation data with the exact deployed encoder. These MobileCLIP numbers are historical, not claimed performance of the current SigLIP2 model.
 
-[Image experiments](docs/image-screening.md) · [Current encoder](js/ml/clipConfig.js) · [Preference MLP](js/services/imagePersonalizer.js) · [Local training lifecycle](js/services/imagePersonalizerTraining.js)
+[Image experiments](docs/image-screening.md) · [Current encoder](js/ml/clipConfig.js) · [Preference MLP](js/services/imagePersonalizer.js) · [Local training lifecycle](js/services/imagePersonalizer.js)
 
 ## 3. Personalized spaced repetition
 

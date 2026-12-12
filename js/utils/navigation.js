@@ -1,4 +1,1 @@
-export function navigateTo(view, onNavigate, location = globalThis.location) {
-  if (location.hash === `#${view}`) onNavigate(view);
-  else location.hash = view;
-}
+export const navigateTo = (view, onNavigate, loc = globalThis.location) => loc.hash === `#${view}` ? onNavigate(view) : (loc.hash = view);
