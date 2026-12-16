@@ -4,7 +4,9 @@
 
 # KeepVocab
 
-On-device vocabulary learning with **fine-tuned MiniLM**, **quantized SigLIP2** and **FSRS-6**.
+On-device vocabulary learning that matches definitions, screens photos and schedules reviews.
+
+[![Transformer fine-tuning with MiniLM](https://img.shields.io/badge/Transformer%20fine--tuning-MiniLM-345BB5)](#model-results) [![Vision-language model SigLIP2](https://img.shields.io/badge/Vision--language-SigLIP2-7547AD)](#image-screening) [![Q4F16 quantization](https://img.shields.io/badge/Quantization-Q4F16-087A72)](js/ml/clipConfig.js)
 
 [![Latest release](https://img.shields.io/github/v/release/RODIONOLIINYK/KeepVocab?logo=github&label=release)](https://github.com/RODIONOLIINYK/KeepVocab/releases/latest) ![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-116A91?logo=onnx&logoColor=white) ![Android](https://img.shields.io/badge/Android-217A50?logo=android&logoColor=white) ![macOS](https://img.shields.io/badge/macOS-32383F?logo=apple&logoColor=white)
 
@@ -26,7 +28,7 @@ I built three ML components for a vocabulary app that runs on Android and macOS.
 
 ## Model results
 
-I exported the fine-tuned encoder as a **45.3 MB FP16 ONNX model**. For the current v8 experiment I used 4,266 training pairs, chose the decision threshold on 656 validation pairs and evaluated on 642 test pairs.
+I fine-tuned a [six-layer MiniLM Transformer](models/meaning-minilm-v8/config.json) with 12 attention heads per layer and exported it as a **45.3 MB FP16 ONNX model**. For the current v8 experiment I used 4,266 training pairs, chose the decision threshold on 656 validation pairs and evaluated on 642 test pairs.
 
 | Split | Pairs | Precision | Recall | F1 |
 |:---|---:|---:|---:|---:|
@@ -37,7 +39,7 @@ The labels were reviewed by AI agents. The test cohort was inspected repeatedly,
 
 ## Image screening
 
-I used a quantized SigLIP2 encoder to compare each photo with the intended definition and competing meanings. For example, a photo of a construction crane should be filtered out when the learner is studying the bird.
+I used SigLIP2’s vision and text encoders to compare each photo with the intended definition and competing meanings. Both encoders run locally with [Q4F16 quantization](js/ml/clipConfig.js) and produce 768-dimensional embeddings. For example, a photo of a construction crane should be filtered out when the learner is studying the bird.
 
 I selected the similarity threshold on validation data using the same encoder that runs on the device.
 
