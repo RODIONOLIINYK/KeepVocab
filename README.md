@@ -1,44 +1,80 @@
 <div align="center">
 
+<img src="icons/keepvocab-mark-v2-192.png" width="84" alt="" />
+
 # KeepVocab
 
-### On-device NLP, multimodal learning and personalized memory modeling
+Learn a word through its **meaning**, a matching **photo** and reviews timed to your **memory**.
 
-A cross-platform vocabulary learning application that uses **fine-tuned semantic models**, quantized vision-language inference and adaptive spaced repetition to turn dictionary entries into personalized learning material.
+[![Latest release](https://img.shields.io/github/v/release/RODIONOLIINYK/KeepVocab?logo=github&label=release)](https://github.com/RODIONOLIINYK/KeepVocab/releases/latest) ![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-116A91?logo=onnx&logoColor=white) ![Android](https://img.shields.io/badge/Android-217A50?logo=android&logoColor=white) ![macOS](https://img.shields.io/badge/macOS-32383F?logo=apple&logoColor=white)
 
-[![Python](https://img.shields.io/badge/Python-ML%20research-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-Fine--tuning-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
-[![Hugging Face](https://img.shields.io/badge/Hugging%20Face-MiniLM%20%7C%20SigLIP2-FFD21E?logo=huggingface&logoColor=black)](https://huggingface.co/)
-[![ONNX](https://img.shields.io/badge/ONNX%20Runtime-Web-005CED?logo=onnx&logoColor=white)](https://onnxruntime.ai/)
-[![JavaScript](https://img.shields.io/badge/JavaScript-ES%20Modules-F7DF1E?logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
-[![Electron](https://img.shields.io/badge/Electron-macOS-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
-[![Capacitor](https://img.shields.io/badge/Capacitor-Android-119EFF?logo=capacitor&logoColor=white)](https://capacitorjs.com/)
-[![Releases](https://img.shields.io/github/v/release/RODIONOLIINYK/KeepVocab?logo=github&label=release)](https://github.com/RODIONOLIINYK/KeepVocab/releases)
-
-**Local-first · Model experimentation · Edge inference · Feedback-driven personalization**
-
-| Definition-pair dataset | Validation recall | Validation F1 | FP16 encoder |
-| :---: | :---: | :---: | :---: |
-| **5,564 pairs** | **80.09%** | **0.700** | **45.3 MB** |
-
-Results for the v8 definition-equivalence model at a validation-selected threshold. On the 642-pair test cohort: **72.25% recall, 57.50% precision, 0.640 F1**. Labels are agent-reviewed, and the test cohort has been inspected repeatedly.
-
-[ML research](#1-definition-equivalence-nlp) · [Architecture](#architecture) · [Technology stack](#technology-stack) · [Download application](https://github.com/RODIONOLIINYK/KeepVocab/releases)
+[Download](https://github.com/RODIONOLIINYK/KeepVocab/releases/latest) · [Quick start](#quick-start) · [Model results](#model-results) · [Image ranking](#image-ranking) · [Research notes](#research-notes)
 
 </div>
 
 ---
 
-## Why this project stands out
+A *crane* can be a bird or a machine. KeepVocab gives each meaning its own definitions, pictures and review history. Remembering the bird tells the app very little about when to review the machine.
 
-KeepVocab is a working vocabulary application and an applied ML research project. Instead of using an LLM for every decision, it combines task-specific models that can run locally on consumer devices:
+| Step | What the app does | Implementation |
+|:---|:---|:---|
+| Group definitions | MiniLM compares definitions and groups paraphrases of the same sense. | [Semantic matching](js/services/meaningText.js) |
+| Choose photos | SigLIP2 checks the meaning. A second neural network learns which suitable photos the learner prefers. | [Image ranking](js/services/imagePersonalizer.js) |
+| Schedule practice | FSRS-6 estimates when to review each meaning from the learner’s history. | [Scheduler](js/services/srsEngine.js) |
 
-- **NLP:** fine-tune a compact Transformer to recognize equivalent dictionary definitions, then develop and evaluate a lightweight token-alignment classifier.
-- **Computer vision:** use quantized vision-language embeddings to filter images by meaning; train a separate preference MLP from feedback.
-- **Memory modeling:** adapt FSRS-6 parameters and recall probabilities from dated review histories, with validation gates before adopting new weights.
-- **Edge deployment:** export learned models to ONNX, verify inference behavior, optimize asset size and integrate background workers into the same web, macOS and Android application.
+## Quick start
 
-## Architecture
+[Download the Android or Apple Silicon macOS build](https://github.com/RODIONOLIINYK/KeepVocab/releases/latest), or run the web app with Node.js, npm and Python 3.
+
+```bash
+git clone https://github.com/RODIONOLIINYK/KeepVocab.git
+cd KeepVocab
+npm ci
+npm start
+```
+
+Open [localhost:8085](http://127.0.0.1:8085/) and install the optional models in **Settings**. After installation, inference runs on the device. Dictionary lookup, image search, Gemini and optional Drive sync use network services.
+
+
+<details>
+<summary><strong>Build and test on each platform</strong></summary>
+
+```bash
+npm test
+npm run build:web
+# On Apple Silicon macOS:
+npm run mac:build
+# With Android SDK and compatible JDK:
+npm run android:apk
+```
+
+</details>
+
+## Model results
+
+The **45.3 MB MiniLM encoder** and a token alignment scorer decide whether two definitions express the same meaning. The v8 dataset contains 5,564 pairs, including 4,266 training pairs. The threshold was selected on validation.
+
+| Split | Pairs | Precision | Recall | F1 |
+|:---|---:|---:|---:|---:|
+| Validation | 656 | 62.13% | 80.09% | 0.6998 |
+| Test | 642 | 57.50% | 72.25% | 0.6404 |
+
+The labels were reviewed by AI agents. The test cohort was inspected repeatedly, so these figures describe the recorded experiment. See the [model card](models/meaning-minilm-v8/README.md) for split checks and limitations.
+
+## Image ranking
+
+1. **Does the picture show the right meaning?** A frozen, quantized SigLIP2 encoder compares each photo with the intended definition and visual alternatives.
+2. **Which suitable picture will this learner keep?** A separate multilayer perceptron learns locally from accepted and replaced photos. It can reorder candidates only after they pass the first check.
+
+The preference model takes two 768-dimensional embeddings and three additional signals. The resulting **1,539 → 32 → 16 → 1** network trains in a background worker. A validation check decides whether to replace the current weights.
+
+[Image experiments](docs/image-screening.md) · [Encoder configuration](js/ml/clipConfig.js) · [Preference model](js/services/imagePersonalizer.js)
+
+## Research notes
+
+
+<details>
+<summary><strong>Architecture and data flow</strong></summary>
 
 ```mermaid
 flowchart TD
@@ -63,7 +99,11 @@ flowchart TD
     DB <--> DRIVE[Optional Google Drive sync]
 ```
 
-## 1. Definition equivalence (NLP)
+</details>
+
+
+<details>
+<summary><strong>Definition matching — datasets, ablations, scoring equations and results</strong></summary>
 
 ### Problem formulation
 
@@ -183,7 +223,11 @@ The v8 model is exported as a **45.3 MB FP16 ONNX encoder** with its tokenizer a
 
 [Current v8 model card](models/meaning-minilm-v8/README.md) · [Scoring implementation](js/services/meaningText.js) · [Inference worker](scripts/meaning-worker.js)
 
-## 2. Vision-language image ranking
+</details>
+
+
+<details>
+<summary><strong>Image screening — MobileCLIP experiments and the move to SigLIP2</strong></summary>
 
 ### From MobileCLIP to quantized SigLIP2
 
@@ -214,9 +258,13 @@ A label-preserving augmentation diagnostic on 24 original images found median or
 
 The project subsequently adopted compact SigLIP2 and selected its eligibility threshold using validation data with the exact deployed encoder. These MobileCLIP numbers are historical, not claimed performance of the current SigLIP2 model.
 
-[Image experiments](docs/image-screening.md) · [Current encoder](js/ml/clipConfig.js) · [Preference MLP](js/services/imagePersonalizer.js) · [Local training lifecycle](js/services/imagePersonalizer.js)
+[Image experiments](docs/image-screening.md) · [Current encoder](js/ml/clipConfig.js) · [Preference MLP](js/services/imagePersonalizer.js)
 
-## 3. Personalized spaced repetition
+</details>
+
+
+<details>
+<summary><strong>Spaced repetition — local fitting and validation on 4,200 synthetic events</strong></summary>
 
 KeepVocab builds on the 21-parameter **FSRS-6** model while implementing its own bounded local parameter fitter. Each meaning maintains independent recall, recognition and assisted memory states; a correct hinted answer does not extend an established unaided-recall interval.
 
@@ -239,7 +287,11 @@ The controlled test changed 15 coefficients and was reproduced in a browser work
 
 [Scheduling and fitting methodology](docs/fsrs-scheduling.md) · [Optimizer](js/services/fsrsOptimizer.js) · [Scheduling engine](js/services/srsEngine.js)
 
-## 4. Edge ML engineering
+</details>
+
+
+<details>
+<summary><strong>On-device inference, model sizes and repository structure</strong></summary>
 
 The application must serve models on ordinary mobile and desktop devices without a dedicated ML backend.
 
@@ -254,28 +306,6 @@ The application must serve models on ordinary mobile and desktop devices without
 
 The core learner and installed local inference can operate without sending vocabulary to an ML backend. Online dictionary lookup, external image search, Gemini enrichment and optional Drive sync require network access.
 
-## Technology stack
-
-<div align="center">
-
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/python/python-original.svg" height="48" alt="Python" />
-&nbsp;&nbsp;
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/pytorch/pytorch-original.svg" height="48" alt="PyTorch" />
-&nbsp;&nbsp;
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/javascript/javascript-original.svg" height="48" alt="JavaScript" />
-&nbsp;&nbsp;
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/nodejs/nodejs-original.svg" height="48" alt="Node.js" />
-&nbsp;&nbsp;
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/electron/electron-original.svg" height="48" alt="Electron" />
-&nbsp;&nbsp;
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/android/android-original.svg" height="48" alt="Android" />
-&nbsp;&nbsp;
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/java/java-original.svg" height="48" alt="Java" />
-&nbsp;&nbsp;
-<img src="https://cdn.jsdelivr.net/gh/devicons/devicon/icons/git/git-original.svg" height="48" alt="Git" />
-
-</div>
-
 | Layer | Technologies and techniques |
 |---|---|
 | ML research | Python, PyTorch, Hugging Face, Transformer fine-tuning, AdamW, class-balanced BCE |
@@ -287,38 +317,6 @@ The core learner and installed local inference can operate without sending vocab
 | Application | JavaScript, HTML, CSS, Electron, Capacitor, Android SDK, Java |
 | Integrations | Gemini Live, Google Drive OAuth, dictionary and image-search APIs |
 | Quality and delivery | Node.js test runner, esbuild, Gradle, native Android tests, GitHub Releases |
-
-## Application and quick start
-
-KeepVocab includes a meaning-level library, flashcards, spelling, visual matching, context quizzes, sentence building, speaking practice and adaptive daily sessions. It supports browser use, Android and Apple Silicon macOS.
-
-### 1. Install
-
-Download available installers from [GitHub Releases](https://github.com/RODIONOLIINYK/KeepVocab/releases).
-
-### 2. Run from source
-
-Requires Node.js/npm and Python 3 for the development server.
-
-```bash
-git clone https://github.com/RODIONOLIINYK/KeepVocab.git
-cd KeepVocab
-npm ci
-npm start
-```
-
-Open `http://127.0.0.1:8085/`. Install optional local models in Settings. Optional remote features need their respective credentials/configuration.
-
-### 3. Build and test
-
-```bash
-npm test
-npm run build:web
-# On Apple Silicon macOS:
-npm run mac:build
-# With Android SDK and compatible JDK:
-npm run android:apk
-```
 
 ## Repository map
 
@@ -333,8 +331,10 @@ npm run android:apk
 | [tests/](tests/) | Regression tests |
 | [desktop/](desktop/) · [android/](android/) | Native application shells |
 
-## Research limitations and reproducibility
+</details>
 
-Published model assets, configuration, selected historical research reports and runtime implementation make the application and its ML design inspectable. Original dictionary training examples and full offline training artifacts are not bundled, so the complete research training process cannot be reproduced from the current public checkout alone. Model results are scoped to their reported cohorts; no claim is made of production-wide semantic accuracy or demonstrated real-world retention uplift.
+## Reproducibility
 
-**Author:** Rodion Oliinyk
+The repository includes inference code, model assets and selected experiment reports. The original dictionary examples and complete offline training runs are unavailable in the public checkout. The scheduling tests use synthetic histories and do not establish improved retention in people.
+
+**Author** — [Rodion Oliinyk](https://github.com/RODIONOLIINYK)
