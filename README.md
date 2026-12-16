@@ -4,11 +4,11 @@
 
 # KeepVocab
 
-On-device vocabulary learning with **fine-tuned MiniLM**, **SigLIP2** and a **personalized neural ranker**.
+On-device vocabulary learning with **fine-tuned MiniLM**, **quantized SigLIP2** and **FSRS-6**.
 
 [![Latest release](https://img.shields.io/github/v/release/RODIONOLIINYK/KeepVocab?logo=github&label=release)](https://github.com/RODIONOLIINYK/KeepVocab/releases/latest) ![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-116A91?logo=onnx&logoColor=white) ![Android](https://img.shields.io/badge/Android-217A50?logo=android&logoColor=white) ![macOS](https://img.shields.io/badge/macOS-32383F?logo=apple&logoColor=white)
 
-[Download](https://github.com/RODIONOLIINYK/KeepVocab/releases/latest) · [Quick start](#quick-start) · [Model results](#model-results) · [Image ranking](#image-ranking) · [Research notes](#research-notes)
+[Download](https://github.com/RODIONOLIINYK/KeepVocab/releases/latest) · [Quick start](#quick-start) · [Model results](#model-results) · [Image screening](#image-screening) · [Research notes](#research-notes)
 
 </div>
 
@@ -20,13 +20,13 @@ I built three ML components for a vocabulary app that runs on Android and macOS.
 
 | Task | Method | Result |
 |:---|:---|:---|
-| [Definition matching](#model-results) | Fine-tuned MiniLM and compared token alignment with a Siamese MLP. | Test PR-AUC rose from **0.6731 to 0.7056** on the same 384 pairs in an earlier ablation. |
-| [Photo ranking](#image-ranking) | Combined a frozen SigLIP2 encoder with a custom MLP trained on each learner’s choices. | Both networks run locally. The ranker learns preferences without overriding meaning checks. |
+| [Definition matching](#model-results) | Fine-tuned MiniLM and aligned tokens across definition pairs. | The 45.3 MB v8 encoder and scorer achieved **0.6404 F1** on 642 test pairs. |
+| [Photo screening](#image-screening) | Used quantized SigLIP2 to match images to individual word meanings. | Photos are screened locally on Android and macOS. |
 | [Review scheduling](docs/fsrs-scheduling.md) | Fitted FSRS-6 parameters and validated them on later reviews. | Log loss fell from **0.3035 to 0.2694** in a controlled simulation of 4,200 events. |
 
 ## Model results
 
-I exported the fine-tuned encoder as a **45.3 MB FP16 ONNX model**. For the current v8 experiment I used 4,266 training pairs, chose the decision threshold on 656 validation pairs and evaluated on 642 test pairs. These cohorts differ from the earlier ablation above.
+I exported the fine-tuned encoder as a **45.3 MB FP16 ONNX model**. For the current v8 experiment I used 4,266 training pairs, chose the decision threshold on 656 validation pairs and evaluated on 642 test pairs.
 
 | Split | Pairs | Precision | Recall | F1 |
 |:---|---:|---:|---:|---:|
@@ -35,14 +35,13 @@ I exported the fine-tuned encoder as a **45.3 MB FP16 ONNX model**. For the curr
 
 The labels were reviewed by AI agents. The test cohort was inspected repeatedly, so these figures describe the recorded experiment. See the [model card](models/meaning-minilm-v8/README.md) for split checks and limitations.
 
-## Image ranking
+## Image screening
 
-1. **Semantic screening.** A frozen, quantized SigLIP2 encoder compares each photo with the intended definition and visual alternatives.
-2. **Personalized ranking.** A separate multilayer perceptron learns locally from accepted and replaced photos. It can reorder candidates only after they pass the first check.
+I used a quantized SigLIP2 encoder to compare each photo with the intended definition and competing meanings. For example, a photo of a construction crane should be filtered out when the learner is studying the bird.
 
-I implemented the preference model and its optimizer in JavaScript. It takes two 768-dimensional embeddings and three additional signals. The resulting **1,539 → 32 → 16 → 1** network trains in a background worker. A validation check decides whether to replace the current weights.
+I selected the similarity threshold on validation data using the same encoder that runs on the device.
 
-[Image experiments](docs/image-screening.md) · [Encoder configuration](js/ml/clipConfig.js) · [Preference model](js/services/imagePersonalizer.js)
+[Image experiments](docs/image-screening.md) · [Encoder configuration](js/ml/clipConfig.js)
 
 ## Quick start
 
@@ -56,7 +55,6 @@ npm start
 ```
 
 Open [localhost:8085](http://127.0.0.1:8085/) and install the optional models in **Settings**. After installation, inference runs on the device. Dictionary lookup, image search, Gemini and optional Drive sync use network services.
-
 
 <details>
 <summary><strong>Build and test on each platform</strong></summary>
@@ -74,7 +72,6 @@ npm run android:apk
 
 ## Research notes
 
-
 <details>
 <summary><strong>Architecture and data flow</strong></summary>
 
@@ -87,8 +84,7 @@ flowchart TD
     G --> L[Meaning-level vocabulary library]
     G --> I[Image search]
     I --> V[Quantized SigLIP2 semantic screening]
-    V --> R[Personal preference MLP]
-    R --> L
+    V --> L
     L --> P[Adaptive practice selection]
     P --> E[Recall, visual, contextual and speaking exercises]
     E --> H[Review history and feedback]
@@ -96,13 +92,11 @@ flowchart TD
     F --> P
     H --> T[Local fitting and validation]
     T --> F
-    T --> R
     H --> DB[Local persistence]
     DB <--> DRIVE[Optional Google Drive sync]
 ```
 
 </details>
-
 
 <details>
 <summary><strong>Definition matching — datasets, ablations, scoring equations and results</strong></summary>
@@ -126,16 +120,12 @@ The v7 training set contained 674 positive and 2,048 negative pairs. Class imbal
 
 ### Model evolution and experimental results
 
-The research compared compact neural classifiers, sentence-level embeddings and token-level interaction. An important finding was that increasing classifier capacity or combining regularization techniques did not necessarily improve generalization.
+I compared token alignment, prefix masking and inverse document frequency weighting to see which changes helped distinguish similar definitions.
 
 The following results come from the historical v6/v7 ablation report. These variants share the 390-pair validation and 384-pair test cohorts; some use expanded training data.
 
 | Experiment | Validation PR-AUC | Test PR-AUC | Test F1 |
 |---|---:|---:|---:|
-| 1,153D Siamese MLP baseline | 0.6648 | 0.6731 | 0.6038 |
-| Siamese MLP + early stopping | 0.6846 | 0.6801 | 0.6067 |
-| Siamese MLP + 16D bottleneck | 0.6098 | 0.6327 | 0.5751 |
-| Siamese MLP + all regularizers | 0.6754 | 0.6763 | 0.5874 |
 | Token-alignment scorer, unmasked/uniform control | 0.7078 | 0.7056 | 0.6220 |
 | Prefix masking + IDF weighting | 0.7090 | 0.7081 | 0.6224 |
 | Expanded v7 training + prefix/IDF | 0.7148 | 0.7217 | 0.6266 |
@@ -145,7 +135,6 @@ F1 uses each experiment's validation-selected threshold. The selected reference 
 
 **Engineering lessons:**
 
-- A high-dimensional Siamese MLP can learn weaker generalizable signals than a compact scorer based on explicit token alignment.
 - Dropout, normalization, weight decay, label smoothing, hard-negative margins and early stopping were tested rather than assumed to be beneficial.
 - Prefix masking and training-only inverse document frequency (IDF) help isolate meaningful definition tokens rather than repeated formatting or common words.
 - Precision and recall must be considered separately: a conservative v7 threshold with zero validation false merges still produced four false merges on test.
@@ -227,24 +216,14 @@ The v8 model is exported as a **45.3 MB FP16 ONNX encoder** with its tokenizer a
 
 </details>
 
-
 <details>
 <summary><strong>Image screening — MobileCLIP experiments and the move to SigLIP2</strong></summary>
 
 ### From MobileCLIP to quantized SigLIP2
 
-A vocabulary illustration must depict the specific definition, not simply match its headword. The application separates two tasks:
-
-1. **Semantic eligibility:** a frozen vision-language encoder screens candidate images against the intended meaning, unwanted content and explicit visual contrasts.
-2. **Personal preference:** a lightweight neural ranking model learns from the user's confirmed or replaced images. It cannot restore a candidate rejected by the semantic gate.
+A frozen vision-language encoder checks the intended meaning, unwanted content and explicit visual contrasts.
 
 Historical experiments used MobileCLIP S0. The current pipeline uses 768-dimensional SigLIP2 representations, with both encoders deployed using packed 4-bit/FP16 ONNX assets.
-
-### Training the personalization head
-
-The custom MLP consumes the image embedding, the target-definition embedding and three auxiliary signals. With the current 768D encoder, this is a 1,539 → 32 → 16 → 1 network. Preference training runs locally in a background worker; accepted models must pass validation and ranking checks before replacing the incumbent.
-
-The repository implements optimization and gradient handling in JavaScript, including Adam-style updates, regularization, gradient clipping and early stopping. The frozen semantic comparator remains separate from the personalized model.
 
 ### Early image-screening results and failed assumptions
 
@@ -254,16 +233,15 @@ The repository implements optimization and gradient handling in JavaScript, incl
 | Original test corpus | 79 / 120 | 6 / 456 |
 | Direct app gallery pilot | 16 / 19 | 6 / 21 |
 
-The higher false-positive rate in the app gallery revealed a domain gap: a strong offline threshold did not transfer reliably to real search results. The gallery observations were held out for evaluation; they were not used to fit the MLP.
+The higher false-positive rate in the app gallery revealed a domain gap: a strong offline threshold did not transfer reliably to real search results.
 
 A label-preserving augmentation diagnostic on 24 original images found median original/augmented embedding cosine of **0.9961**. This suggested that mild brightness and saturation changes produced little additional information in frozen embeddings; the diagnostic did not establish a training improvement.
 
 The project subsequently adopted compact SigLIP2 and selected its eligibility threshold using validation data with the exact deployed encoder. These MobileCLIP numbers are historical, not claimed performance of the current SigLIP2 model.
 
-[Image experiments](docs/image-screening.md) · [Current encoder](js/ml/clipConfig.js) · [Preference MLP](js/services/imagePersonalizer.js)
+[Image experiments](docs/image-screening.md) · [Current encoder](js/ml/clipConfig.js)
 
 </details>
-
 
 <details>
 <summary><strong>Spaced repetition — local fitting and validation on 4,200 synthetic events</strong></summary>
@@ -291,7 +269,6 @@ The controlled test changed 15 coefficients and was reproduced in a browser work
 
 </details>
 
-
 <details>
 <summary><strong>On-device inference, model sizes and repository structure</strong></summary>
 
@@ -312,7 +289,7 @@ The core learner and installed local inference can operate without sending vocab
 |---|---|
 | ML research | Python, PyTorch, Hugging Face, Transformer fine-tuning, AdamW, class-balanced BCE |
 | NLP | MiniLM-L6, shared bi-encoder, token-level alignment, IDF, logistic classification |
-| Vision | MobileCLIP (historical), SigLIP2, contrastive representations, custom preference MLP |
+| Vision | MobileCLIP (historical), SigLIP2, contrastive representations |
 | Evaluation | PR-AUC, F1, precision/recall, ablation studies, log loss, Brier score, chronological validation |
 | Edge ML | Transformers.js, ONNX Runtime Web, FP16, 4-bit quantization, WebAssembly, Web Workers |
 | Memory modeling | FSRS-6, ts-fsrs, coordinate search, logistic calibration |
