@@ -4,7 +4,7 @@
 
 # KeepVocab
 
-Learn a word through its **meaning**, a matching **photo** and reviews timed to your **memory**.
+On-device vocabulary learning with **fine-tuned MiniLM**, **SigLIP2** and a **personalized neural ranker**.
 
 [![Latest release](https://img.shields.io/github/v/release/RODIONOLIINYK/KeepVocab?logo=github&label=release)](https://github.com/RODIONOLIINYK/KeepVocab/releases/latest) ![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-116A91?logo=onnx&logoColor=white) ![Android](https://img.shields.io/badge/Android-217A50?logo=android&logoColor=white) ![macOS](https://img.shields.io/badge/macOS-32383F?logo=apple&logoColor=white)
 
@@ -14,13 +14,35 @@ Learn a word through its **meaning**, a matching **photo** and reviews timed to 
 
 ---
 
-A *crane* can be a bird or a machine. KeepVocab gives each meaning its own definitions, pictures and review history. Remembering the bird tells the app very little about when to review the machine.
+I built three ML components for a vocabulary app that runs on Android and macOS. Each meaning has its own definitions, photos and review history. For *crane*, that keeps the bird and the machine separate.
 
-| Step | What the app does | Implementation |
+## What I built
+
+| Task | Method | Result |
 |:---|:---|:---|
-| Group definitions | MiniLM compares definitions and groups paraphrases of the same sense. | [Semantic matching](js/services/meaningText.js) |
-| Choose photos | SigLIP2 checks the meaning. A second neural network learns which suitable photos the learner prefers. | [Image ranking](js/services/imagePersonalizer.js) |
-| Schedule practice | FSRS-6 estimates when to review each meaning from the learner’s history. | [Scheduler](js/services/srsEngine.js) |
+| [Definition matching](#model-results) | Fine-tuned MiniLM and compared token alignment with a Siamese MLP. | Test PR-AUC rose from **0.6731 to 0.7056** on the same 384 pairs in an earlier ablation. |
+| [Photo ranking](#image-ranking) | Combined a frozen SigLIP2 encoder with a custom MLP trained on each learner’s choices. | Both networks run locally. The ranker learns preferences without overriding meaning checks. |
+| [Review scheduling](docs/fsrs-scheduling.md) | Fitted FSRS-6 parameters and validated them on later reviews. | Log loss fell from **0.3035 to 0.2694** in a controlled simulation of 4,200 events. |
+
+## Model results
+
+I exported the fine-tuned encoder as a **45.3 MB FP16 ONNX model**. For the current v8 experiment I used 4,266 training pairs, chose the decision threshold on 656 validation pairs and evaluated on 642 test pairs. These cohorts differ from the earlier ablation above.
+
+| Split | Pairs | Precision | Recall | F1 |
+|:---|---:|---:|---:|---:|
+| Validation | 656 | 62.13% | 80.09% | 0.6998 |
+| Test | 642 | 57.50% | 72.25% | 0.6404 |
+
+The labels were reviewed by AI agents. The test cohort was inspected repeatedly, so these figures describe the recorded experiment. See the [model card](models/meaning-minilm-v8/README.md) for split checks and limitations.
+
+## Image ranking
+
+1. **Semantic screening.** A frozen, quantized SigLIP2 encoder compares each photo with the intended definition and visual alternatives.
+2. **Personalized ranking.** A separate multilayer perceptron learns locally from accepted and replaced photos. It can reorder candidates only after they pass the first check.
+
+I implemented the preference model and its optimizer in JavaScript. It takes two 768-dimensional embeddings and three additional signals. The resulting **1,539 → 32 → 16 → 1** network trains in a background worker. A validation check decides whether to replace the current weights.
+
+[Image experiments](docs/image-screening.md) · [Encoder configuration](js/ml/clipConfig.js) · [Preference model](js/services/imagePersonalizer.js)
 
 ## Quick start
 
@@ -49,26 +71,6 @@ npm run android:apk
 ```
 
 </details>
-
-## Model results
-
-The **45.3 MB MiniLM encoder** and a token alignment scorer decide whether two definitions express the same meaning. The v8 dataset contains 5,564 pairs, including 4,266 training pairs. The threshold was selected on validation.
-
-| Split | Pairs | Precision | Recall | F1 |
-|:---|---:|---:|---:|---:|
-| Validation | 656 | 62.13% | 80.09% | 0.6998 |
-| Test | 642 | 57.50% | 72.25% | 0.6404 |
-
-The labels were reviewed by AI agents. The test cohort was inspected repeatedly, so these figures describe the recorded experiment. See the [model card](models/meaning-minilm-v8/README.md) for split checks and limitations.
-
-## Image ranking
-
-1. **Does the picture show the right meaning?** A frozen, quantized SigLIP2 encoder compares each photo with the intended definition and visual alternatives.
-2. **Which suitable picture will this learner keep?** A separate multilayer perceptron learns locally from accepted and replaced photos. It can reorder candidates only after they pass the first check.
-
-The preference model takes two 768-dimensional embeddings and three additional signals. The resulting **1,539 → 32 → 16 → 1** network trains in a background worker. A validation check decides whether to replace the current weights.
-
-[Image experiments](docs/image-screening.md) · [Encoder configuration](js/ml/clipConfig.js) · [Preference model](js/services/imagePersonalizer.js)
 
 ## Research notes
 
