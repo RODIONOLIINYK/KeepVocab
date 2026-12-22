@@ -7,6 +7,8 @@ import { mergeImageLearning } from './imagePreferences.js';
 import { getGeminiBackupRecord, restoreGeminiBackupRecord, sanitizeGeminiBackupRecord } from './geminiSettings.js?v=18908';
 import { getImageProviderBackupRecord, restoreImageProviderBackupRecord, sanitizeImageProviderBackupRecord } from './imageSearch.js?v=18908';
 import { activityByDevice, aggregateActivity, autoApplyStreakFreezes, bankedStreakFreezes, currentStudyStats, isStreakMilestone, longestStreakFromActivity, mergeActivityByDevice, mergeStreakTargets, targetsForToday, normalizedActivity, normalizedDateList, shouldAwardStreakFreeze, streakFromActivity } from './studyActivity.js';
+import { backupFileBridge, emptyBackup, readBackupFile } from './backupFile.js';
+import { mergeChallenges } from './challenges.js';
 import { localDateKey } from '../utils/dates.js';
 import { safeImageUrl, safeImageSourceUrl } from '../utils/imageUrls.js';
 import { getCourseDefinition, isCourseId } from '../data/courses.js';
@@ -15,11 +17,11 @@ import { normalizeWordPracticeStats } from './wordSelection.js?v=18908';
 import { areSensesNearDuplicate, normalizeMeaningSupport, normalizeGroupedSenses, originalSenses, sourceDefinitionFingerprint } from './learningDefinitions.js?v=18908';
 
 export const GOOGLE_WEB_CLIENT_ID = '23308644025-div17rqsfbtgihgf7saoaobcjs4n9h5h.apps.googleusercontent.com';
-export const DRIVE_SYNC_MIN_INTERVAL_MS = 60_000, DRIVE_SYNC_DEBOUNCE_MS = 1_500, DRIVE_REMOTE_REFRESH_MS = 5 * 60_000;
+export const DRIVE_SYNC_MIN_INTERVAL_MS = 60_000, DRIVE_SYNC_DEBOUNCE_MS = 1_500, DRIVE_REMOTE_REFRESH_MS = 60_000;
 export const backgroundSyncDelay = (lastSyncAt, now = Date.now()) => Math.max(DRIVE_SYNC_DEBOUNCE_MS, DRIVE_SYNC_MIN_INTERVAL_MS - Math.max(0, Number(now) - Number(lastSyncAt || 0)));
-export const shouldPullFromDrive = (lastSyncAt, now = Date.now(), { resumed = false } = {}) => Math.max(0, Number(now) - Number(lastSyncAt || 0)) >= (resumed ? DRIVE_SYNC_MIN_INTERVAL_MS : DRIVE_REMOTE_REFRESH_MS);
+export const shouldPullFromDrive = (lastSyncAt, now = Date.now(), { resumed = false } = {}) => Math.max(0, Number(now) - Number(lastSyncAt || 0)) >= (resumed ? 10_000 : DRIVE_REMOTE_REFRESH_MS);
 
-const KEYS = { words: 'keepvocab_words_db', notebooks: 'keepvocab_notebooks_db', settings: 'keepvocab_settings', auth: 'keepvocab_drive_auth', token: 'keepvocab_drive_token', tombstones: 'keepvocab_drive_tombstones', deviceId: 'keepvocab_device_id' };
+const KEYS = { dirty: 'keepvocab_drive_dirty', words: 'keepvocab_words_db', notebooks: 'keepvocab_notebooks_db', settings: 'keepvocab_settings', auth: 'keepvocab_drive_auth', token: 'keepvocab_drive_token', tombstones: 'keepvocab_drive_tombstones', deviceId: 'keepvocab_device_id' };
 const DRIVE_API = 'https://www.googleapis.com/drive/v3', DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file', BACKUP_FOLDER = 'KeepVocab Dictionary Backup', BACKUP_PROP = 'keepVocabBackup';
 const SCHEMA_VERSION = 2, TOKEN_BUFFER_MS = 30_000, REFRESH_LEAD_MS = 5 * 60_000, GIS_TIMEOUT_MS = 6_000;
@@ -155,7 +157,7 @@ function mergeCourseProfiles(localSettings = {}, remoteSettings = {}) {
     practicePrefs.practicePreferenceUpdatedAt[k] = rTs > lTs ? rt[k] : lt[k];
   }
   const ls = lp.learningStats || {}, rs = rp.learningStats || {}, { dailyQuests: _, ...bs } = base.learningStats || {};
-  const learningStats = { ...bs, ...Object.fromEntries(STAT_MAX_KEYS.map(k => [k, Math.max(Number(ls[k]) || 0, Number(rs[k]) || 0)])) };
+  const learningStats = { ...bs, challengeByDevice: mergeChallenges(ls.challengeByDevice, rs.challengeByDevice), ...Object.fromEntries(STAT_MAX_KEYS.map(k => [k, Math.max(Number(ls[k]) || 0, Number(rs[k]) || 0)])) };
   const byDay = new Map();
   for (const raw of concatArr(lp.reviewStartMoments, rp.reviewStartMoments)) {
     const d = new Date(raw); if (!Number.isNaN(d.getTime())) { const k = localDateKey(d); if (!byDay.has(k) || d < byDay.get(k)) byDay.set(k, d); }
@@ -282,6 +284,7 @@ export class MemoryStorage {
 export class DriveSyncService {
   constructor(storage = globalThis.localStorage || new MemoryStorage(), fetchImpl = globalThis.fetch?.bind(globalThis)) {
     Object.assign(this, { storage, fetchImpl, accessToken: null, tokenExpiresAt: 0, googleAuthGeneration: 0, tokenRefreshPromise: null, proactiveRefreshTimer: null, syncPromise: null, credentialCleanupPayloads: new Map(), suppressEvents: false, isFreshInstall: !storage.getItem(KEYS.words), reviewHistory: new ReviewHistoryStore(storage), imageHistory: new ImageLearningHistoryStore(storage) });
+    this.resetDriveCache();
     this.deviceId = this.getOrCreateDeviceId(); this.initStorage(); this.restoreGoogleToken();
   }
   appendReviewEvent(e) { return this.reviewHistory.append(e); }
@@ -301,7 +304,17 @@ export class DriveSyncService {
   }
   read(k, fb) { return safeJson(this.storage.getItem(k), fb); }
   write(k, v) { this.storage.setItem(k, JSON.stringify(v)); }
-  emitChange(kind = 'library') { if (!this.suppressEvents) dispatchEvt('keepvocab:data-changed', { kind }); }
+  get pendingRevision() { return this.storage.getItem(KEYS.dirty); }
+  markPending(kind) {
+    // A later save (including the Quick Add window) must survive an older sync.
+    const revision = (kind === 'added' || this.pendingRevision?.startsWith('add:') ? 'add:' : 'edit:') +
+      (globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`);
+    this.storage.setItem(KEYS.dirty, revision);
+    return revision;
+  }
+  emitChange(kind = 'library') {
+    if (!this.suppressEvents) dispatchEvt('keepvocab:data-changed', { kind, revision: this.markPending(kind) });
+  }
 
   initStorage() {
     if (!this.storage.getItem(KEYS.words)) this.saveWords([], { silent: true });
@@ -329,7 +342,8 @@ export class DriveSyncService {
   getGoogleClientId() { return GOOGLE_WEB_CLIENT_ID; }
   getDriveStatus() {
     const m = this.read(KEYS.auth, { isConnected: false }), isConnected = Boolean(m.isConnected && this.accessToken && Date.now() < this.tokenExpiresAt), remembered = Boolean(m.remembered);
-    return { ...m, remembered, isConnected, autoBackupActive: Boolean(isConnected || (remembered && !m.lastError)), folderName: BACKUP_FOLDER };
+    if (m.backupFile) return { ...m, isConnected: true, remembered: true, pending: Boolean(this.pendingRevision), autoBackupActive: !m.lastError, folderName: m.backupFile };
+    return { ...m, pending: Boolean(this.pendingRevision), remembered, isConnected, autoBackupActive: Boolean(isConnected || (remembered && !m.lastError)), folderName: BACKUP_FOLDER };
   }
   restoreGoogleToken() {
     const t = this.read(KEYS.token, null), tok = String(t?.accessToken || ''), exp = Number(t?.expiresAt || 0);
@@ -341,12 +355,13 @@ export class DriveSyncService {
   scheduleProactiveTokenRefresh() {
     this.clearProactiveTokenRefresh();
     if (typeof globalThis.window === 'undefined' || typeof globalThis.setTimeout !== 'function' || !this.tokenExpiresAt || !this.getDriveStatus().remembered) return;
-    const timer = globalThis.setTimeout(() => { this.proactiveRefreshTimer = null; if (this.getDriveStatus().remembered && globalThis.navigator?.onLine !== false) this.renewGoogleToken({ interactive: false }).catch(() => {}); }, Math.min(86_400_000, Math.max(30_000, this.tokenExpiresAt - Date.now() - REFRESH_LEAD_MS)));
+    const timer = globalThis.setTimeout(() => { this.proactiveRefreshTimer = null; if (this.getDriveStatus().remembered && !this.getDriveStatus().backupFile && globalThis.navigator?.onLine !== false) this.renewGoogleToken({ interactive: false }).catch(() => {}); }, Math.min(86_400_000, Math.max(30_000, this.tokenExpiresAt - Date.now() - REFRESH_LEAD_MS)));
     timer?.unref?.(); this.proactiveRefreshTimer = timer;
   }
   clearGoogleToken() { this.clearProactiveTokenRefresh(); this.accessToken = null; this.tokenExpiresAt = 0; this.storage.removeItem(KEYS.token); }
   setDriveStatus(patch) {
     const p = this.read(KEYS.auth, {}), clean = { isConnected: Boolean(patch.isConnected), remembered: patch.remembered ?? p.remembered ?? false, email: patch.email ?? p.email ?? null, lastSynced: patch.lastSynced ?? p.lastSynced ?? null, lastError: patch.lastError ?? null, folderId: patch.folderId ?? p.folderId ?? null };
+    if (p.backupFile) clean.backupFile = p.backupFile;
     this.write(KEYS.auth, clean); return clean;
   }
   async waitForGoogleOAuthClient(timeoutMs = GIS_TIMEOUT_MS) {
@@ -358,15 +373,19 @@ export class DriveSyncService {
   assertGoogleAuthGeneration(gen) { if (gen !== this.googleAuthGeneration) throw Object.assign(new Error('Google Drive authorization was cancelled.'), { code: 'DRIVE_AUTH_CANCELLED' }); }
 
   async requestGoogleToken(clientId, prompt = '', hint = '') {
-    if (prompt === 'consent' && globalThis.keepVocabDesktop?.prepareDriveConsent) await globalThis.keepVocabDesktop.prepareDriveConsent();
+    if (prompt.includes('consent') && globalThis.keepVocabDesktop?.prepareDriveConsent) await globalThis.keepVocabDesktop.prepareDriveConsent();
     return new Promise((resolve, reject) => {
-      const h = String(hint || '').trim(), opt = h ? { hint: h } : {};
+      const h = String(hint || '').trim(), opt = h ? { login_hint: h } : {};
       globalThis.google.accounts.oauth2.initTokenClient({
         client_id: clientId, scope: DRIVE_SCOPE, ...opt,
         callback: res => {
           if (res?.error) {
-            const blocked = /access_denied|org_internal|admin_policy_enforced/i.test(String(res.error));
-            reject(Object.assign(new Error(blocked ? 'Google blocked this account. The KeepVocab OAuth app owner must allow external users and publish the consent screen, or add this account as a test user.' : (res.error_description || res.error)), { code: String(res.error) }));
+            const messages = {
+              access_denied: 'Drive access was declined. Choose an eligible Google account and allow KeepVocab to save its files.',
+              org_internal: 'Google limits this app to the owner’s organization. The project owner must enable external access.',
+              admin_policy_enforced: 'Your Google Workspace administrator blocks Drive access. Try a personal account or contact your administrator.'
+            };
+            reject(Object.assign(new Error(messages[res.error] || res.error_description || res.error), { code: String(res.error) }));
           } else if (!res?.access_token) reject(new Error('Google did not return an access token.')); else resolve(res);
         },
         error_callback: err => reject(Object.assign(new Error(err?.message || err?.type || 'Google authorization was cancelled.'), { code: String(err?.type || err?.code || '') }))
@@ -379,12 +398,56 @@ export class DriveSyncService {
     const nativeAuth = getNativeDriveAuth(), clientId = this.getGoogleClientId();
     if (!nativeAuth && !clientId) throw new Error('Connect Google Drive once on this device to enable automatic renewal.');
     if (!nativeAuth && !globalThis.google?.accounts?.oauth2 && !(await this.waitForGoogleOAuthClient())) throw gisError();
-    const res = nativeAuth ? await nativeAuth.authorize({ interactive }).then(r => ({ access_token: r.accessToken, expires_in: r.expiresIn, email: r.email || null })) : await this.requestGoogleToken(clientId, interactive ? 'consent' : 'none', this.getDriveStatus().email || '');
+    const previous = this.getDriveStatus();
+    const email = !interactive && previous.remembered ? previous.email : '';
+    const res = nativeAuth
+      ? await nativeAuth.authorize({ interactive, ...(email ? { email } : {}) }).then(r => ({ access_token: r.accessToken, expires_in: r.expiresIn, email: r.email }))
+      : await this.requestGoogleToken(clientId, interactive ? 'select_account consent' : 'none', email);
     this.assertGoogleAuthGeneration(gen);
-    if (res.email) this.setDriveStatus({ isConnected: true, remembered: true, email: res.email, lastError: null });
+    if (!res.access_token || (res.scope && !res.scope.split(/\s+/).includes(DRIVE_SCOPE))) {
+      throw Object.assign(new Error('Allow KeepVocab to save its files to Google Drive.'), { code: 'SCOPE_MISSING' });
+    }
+    // Identify the selected account with the existing drive.file grant.
+    if (!res.email && (interactive || !nativeAuth || email)) {
+      const about = await this.fetchImpl(`${DRIVE_API}/about?fields=user(emailAddress)`, {
+        headers: { Authorization: `Bearer ${res.access_token}` }, signal: AbortSignal.timeout(20_000)
+      });
+      if (!about.ok) throw Object.assign(new Error('Could not confirm the Google Drive account.'), { status: about.status });
+      res.email = (await about.json()).user?.emailAddress;
+    }
+    if (email && email.toLowerCase() !== res.email?.toLowerCase()) {
+      throw Object.assign(new Error('Reconnect Drive to confirm your Google account.'), { code: 'RECONNECT_REQUIRED' });
+    }
+    this.assertGoogleAuthGeneration(gen);
+    if (interactive) {
+      this.resetDriveCache();
+      this.write(KEYS.auth, { isConnected: true, remembered: true, email: res.email || null });
+    } else if (res.email) this.setDriveStatus({ isConnected: true, remembered: true, email: res.email, lastError: null });
     this.acceptGoogleToken(res); return res;
   }
+  async connectBackupFile(action) {
+    const operate = backupFileBridge();
+    if (!operate || !['create', 'open'].includes(action)) throw new Error('File selection is unavailable.');
+    if (this.getDriveStatus().remembered) throw new Error('Disconnect the current backup first.');
+    const gen = ++this.googleAuthGeneration;
+    const selected = await operate({ action, text: emptyBackup });
+    if (selected?.cancelled) return null;
+    this.assertGoogleAuthGeneration(gen);
+    this.clearGoogleToken();
+    this.resetDriveCache();
+    this.write(KEYS.auth, { isConnected: true, remembered: true, backupFile: selected.name || 'KeepVocab.json' });
+    this.markPending('added');
+    try { return await this.syncGoogleDrive(); }
+    catch (error) {
+      this.assertGoogleAuthGeneration(gen);
+      if (error.code === 'INVALID_BACKUP') this.disconnectGoogleDrive(false);
+      else this.setDriveStatus({ isConnected: true, lastError: error.message });
+      throw error;
+    }
+  }
+
   async connectGoogleDrive() {
+    if (this.getDriveStatus().backupFile) throw new Error('Disconnect the backup file before signing in.');
     const gen = ++this.googleAuthGeneration; this.tokenRefreshPromise = null;
     const p = this.acquireToken({ interactive: true, gen, gisError: () => new Error('Google Identity Services did not load. Check your connection and try again.') });
     this.tokenRefreshPromise = p; try { await p; } finally { if (this.tokenRefreshPromise === p) this.tokenRefreshPromise = null; }
@@ -401,7 +464,7 @@ export class DriveSyncService {
   isTransientNetworkError(e) {
     if (globalThis.navigator?.onLine === false) return true;
     const code = String(e?.code || e?.type || '').toUpperCase(), msg = String(e?.message || '').toLowerCase();
-    return code === 'TRANSIENT_GIS_UNAVAILABLE' || e?.name === 'TypeError' || e?.name === 'AbortError' || Number(e?.status) >= 500 || Number(e?.status) === 429 || /failed to fetch|network|offline|timed out|timeout|did not load|load failed|internet/.test(msg);
+    return code === 'TRANSIENT_GIS_UNAVAILABLE' || e?.name === 'TypeError' || e?.name === 'AbortError' || e?.name === 'TimeoutError' || Number(e?.status) >= 500 || Number(e?.status) === 429 || /failed to fetch|network|offline|timed out|timeout|did not load|load failed|internet/.test(msg);
   }
   renewalFailureMessage(e) { return this.isInteractiveAuthError(e) ? 'Google Drive needs one confirmation. Tap Reconnect Drive once.' : globalThis.navigator?.onLine === false ? 'Drive will reconnect automatically when this device is online.' : 'Drive could not renew in the background. Tap Reconnect Drive once if it does not recover automatically.'; }
   handleAuthFailure(err, gen, { keepTokenIfLive = false, clearOnPermanent = false, wrapRenewal = false } = {}) {
@@ -417,15 +480,19 @@ export class DriveSyncService {
   }
   async resumeGoogleDrive() {
     const gen = this.googleAuthGeneration; if (!this.getDriveStatus().remembered) return null;
+    if (this.getDriveStatus().backupFile) return this.syncGoogleDrive();
     try { await this.renewGoogleToken({ interactive: false }); this.assertGoogleAuthGeneration(gen); return await this.finishGoogleConnection(gen); }
     catch (err) { this.handleAuthFailure(err, gen, { clearOnPermanent: true }); }
   }
   disconnectGoogleDrive(revoke = true) {
     this.googleAuthGeneration += 1; this.tokenRefreshPromise = null; this.clearProactiveTokenRefresh();
     const nativeAuth = getNativeDriveAuth();
-    if (revoke && nativeAuth) nativeAuth.revoke().catch(() => {});
+    if (this.getDriveStatus().backupFile) backupFileBridge()?.({ action: 'disconnect' }).catch(() => {});
+    else if (revoke && nativeAuth) nativeAuth.revoke().catch(() => {});
     else if (revoke && this.accessToken && globalThis.google?.accounts?.oauth2?.revoke) globalThis.google.accounts.oauth2.revoke(this.accessToken, () => {});
-    this.clearGoogleToken(); return this.setDriveStatus({ isConnected: false, remembered: false, lastError: null });
+    this.clearGoogleToken(); this.resetDriveCache();
+    this.storage.removeItem(KEYS.auth);
+    return this.setDriveStatus({ isConnected: false, remembered: false, lastError: null });
   }
   async renewForRequest(gen) { try { await this.renewGoogleToken({ interactive: false }); this.assertGoogleAuthGeneration(gen); } catch (err) { this.handleAuthFailure(err, gen, { wrapRenewal: true }); } }
 
@@ -433,12 +500,22 @@ export class DriveSyncService {
     const gen = this.googleAuthGeneration;
     if (!this.fetchImpl) throw new Error('This browser does not support network requests.');
     if (!this.accessToken || Date.now() >= this.tokenExpiresAt) { this.clearGoogleToken(); if (!this.getDriveStatus().remembered) throw new Error('Connect Google Drive to start syncing.'); await this.renewForRequest(gen); }
-    const res = await this.fetchImpl(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${this.accessToken}` } });
+    const token = this.accessToken;
+    const res = await this.fetchImpl(url, { signal: AbortSignal.timeout(45_000), ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
     this.assertGoogleAuthGeneration(gen);
     if (!res.ok) {
       let detail = ''; try { detail = (await res.json())?.error?.message || ''; } catch { /* non-JSON */ }
       this.assertGoogleAuthGeneration(gen);
-      if (res.status === 401 && !retried && this.getDriveStatus().remembered) { this.clearGoogleToken(); await this.renewForRequest(gen); return this.authorizedFetch(url, options, true); }
+      if (res.status === 401 && !retried && this.getDriveStatus().remembered) {
+        if (this.accessToken === token) {
+          this.clearGoogleToken();
+          const native = getNativeDriveAuth();
+          if (native?.clearToken) await native.clearToken({ token });
+          this.assertGoogleAuthGeneration(gen);
+        }
+        if (!this.accessToken) await this.renewForRequest(gen);
+        return this.authorizedFetch(url, options, true);
+      }
       if (res.status === 401) { this.clearGoogleToken(); const msg = 'Google Drive needs one confirmation. Tap Reconnect Drive once.'; this.setDriveStatus({ isConnected: false, remembered: true, lastError: msg }); throw new Error(msg); }
       if (res.status === 403) throw new Error(`Google Drive access was denied.${detail ? ` ${detail}` : ''}`);
       throw Object.assign(new Error(`Google Drive request failed (${res.status}).${detail ? ` ${detail}` : ''}`), { status: res.status });
@@ -447,7 +524,7 @@ export class DriveSyncService {
   }
 
   async listFiles(q) {
-    const params = new URLSearchParams({ q, spaces: 'drive', pageSize: '1000', fields: 'nextPageToken,files(id,name,mimeType,modifiedTime,appProperties,parents)' }), files = [];
+    const params = new URLSearchParams({ q, spaces: 'drive', pageSize: '1000', fields: 'nextPageToken,files(id,name,mimeType,modifiedTime,version,appProperties,parents)' }), files = [];
     for (let pageToken; ;) {
       if (pageToken) params.set('pageToken', pageToken);
       const p = await (await this.authorizedFetch(`${DRIVE_API}/files?${params}`)).json();
@@ -455,25 +532,81 @@ export class DriveSyncService {
       if (!(pageToken = p.nextPageToken)) return files;
     }
   }
-  async createMetadata(m) { return (await this.authorizedFetch(`${DRIVE_API}/files?fields=id,name,mimeType,modifiedTime,appProperties,parents`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(m) })).json(); }
+  async createMetadata(m) { return (await this.authorizedFetch(`${DRIVE_API}/files?fields=id,name,mimeType,modifiedTime,version,appProperties,parents`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(m) })).json(); }
   async findOrCreateBackupFolder() {
     const folders = await this.listFiles(`trashed=false and mimeType='application/vnd.google-apps.folder' and appProperties has { key='${BACKUP_PROP}' and value='folder' }`);
     return folders.find(f => f.name === BACKUP_FOLDER) || folders[0] || this.createMetadata({ name: BACKUP_FOLDER, mimeType: 'application/vnd.google-apps.folder', appProperties: { [BACKUP_PROP]: 'folder', schemaVersion: String(SCHEMA_VERSION) } });
   }
   listBackupFiles(folderId) { return this.listFiles(`'${folderId}' in parents and trashed=false and appProperties has { key='${BACKUP_PROP}' and value='data' }`); }
-  async downloadJsonFile(fileId, { cleanupCredentials = false } = {}) {
+  resetDriveCache() {
+    this.driveCache = new Map();
+    this.driveEtags = new Map();
+    this.cacheSize = 0;
+  }
+  cacheFile(file, payload, etag) {
+    if (!file?.version || !file.id) return;
+    const size = JSON.stringify(payload).length;
+    const remove = id => {
+      this.cacheSize -= this.driveCache.get(id).size;
+      this.driveCache.delete(id);
+    };
+    if (this.driveCache.has(file.id)) remove(file.id);
+    if (size > 4_000_000) return;
+    while (this.cacheSize + size > 4_000_000) remove(this.driveCache.keys().next().value);
+    this.driveCache.set(file.id, { version: file.version, payload, etag, size });
+    this.cacheSize += size;
+  }
+  async readBackupFiles(files, gen) {
+    const payloads = new Map();
+    // Bound memory and network pressure on mobile. Drain requests before retrying a failed batch.
+    for (let i = 0; i < files.length; i += 4) {
+      this.assertGoogleAuthGeneration(gen);
+      const results = await Promise.allSettled(files.slice(i, i + 4).map(async file => {
+        const cached = this.driveCache.get(file.id);
+        if (cached && cached.version === file.version) {
+          payloads.set(file.id, cached.payload);
+          this.driveEtags.set(file.id, cached.etag);
+          return;
+        }
+        if (cached) {
+          this.cacheSize -= cached.size;
+          this.driveCache.delete(file.id);
+        }
+        const payload = await this.downloadJsonFile(file.id, { cleanupCredentials: file.appProperties.kind === 'settings', gen });
+        payloads.set(file.id, payload);
+        if (!this.credentialCleanupPayloads.has(file.id)) this.cacheFile(file, payload, this.driveEtags.get(file.id));
+      }));
+      const failed = results.find(r => r.status === 'rejected');
+      if (failed) throw failed.reason;
+    }
+    this.assertGoogleAuthGeneration(gen);
+    return payloads;
+  }
+  async downloadJsonFile(fileId, { cleanupCredentials = false, gen = this.googleAuthGeneration } = {}) {
     const res = await this.authorizedFetch(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`), payload = await res.json(), clean = withoutDriveCredentials(payload);
+    this.assertGoogleAuthGeneration(gen);
+    this.driveEtags.set(fileId, res.headers?.get('ETag') || null);
     if (cleanupCredentials && JSON.stringify(clean) !== JSON.stringify(payload)) this.credentialCleanupPayloads.set(fileId, { payload: clean, etag: res.headers?.get('ETag') || null });
     return clean;
   }
   async createJsonFile(folderId, name, kind, payload, monthYear = '', properties = {}) {
     const b = `keepvocab_${Date.now()}_${Math.random().toString(36).slice(2)}`, meta = { name, mimeType: 'application/json', parents: [folderId], appProperties: { [BACKUP_PROP]: 'data', kind, schemaVersion: String(SCHEMA_VERSION), ...(monthYear ? { monthYear } : {}), ...properties } };
     const body = [`--${b}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(meta), `--${b}`, 'Content-Type: application/json', '', JSON.stringify(withoutDriveCredentials(payload)), `--${b}--`, ''].join('\r\n');
-    return (await this.authorizedFetch(`${DRIVE_UPLOAD}/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime,appProperties,parents`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${b}` }, body })).json();
+    const gen = this.googleAuthGeneration;
+    const created = await (await this.authorizedFetch(`${DRIVE_UPLOAD}/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime,version,appProperties,parents`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${b}` }, body })).json();
+    this.assertGoogleAuthGeneration(gen);
+    this.cacheFile(created, withoutDriveCredentials(payload));
+    return created;
   }
   async updateJsonFile(fileId, payload, { ifMatch } = {}) {
-    const res = await this.authorizedFetch(`${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,modifiedTime`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(ifMatch ? { 'If-Match': ifMatch } : {}) }, body: JSON.stringify(withoutDriveCredentials(payload)) });
-    this.credentialCleanupPayloads.delete(fileId); return res.json();
+    const gen = this.googleAuthGeneration, tag = this.driveEtags.get(fileId);
+    if (!ifMatch && tag && !/^W\//i.test(tag)) ifMatch = tag;
+    const res = await this.authorizedFetch(`${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,modifiedTime,version`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(ifMatch ? { 'If-Match': ifMatch } : {}) }, body: JSON.stringify(withoutDriveCredentials(payload)) });
+    this.credentialCleanupPayloads.delete(fileId);
+    const updated = await res.json();
+    this.assertGoogleAuthGeneration(gen);
+    this.cacheFile(updated, withoutDriveCredentials(payload), res.headers?.get('ETag'));
+    return updated;
   }
   async updateSettingsBackup(fileId, payload) {
     const c = this.credentialCleanupPayloads.get(fileId);
@@ -481,9 +614,9 @@ export class DriveSyncService {
     try { await this.updateJsonFile(fileId, payload, { ifMatch: c?.etag }); return true; }
     catch (err) { if (err.status !== 412 || !c) throw err; this.credentialCleanupPayloads.delete(fileId); return false; }
   }
-  async upsertDriveJson(existingId, changed, folderId, name, kind, payload, monthYear = '', props = {}) {
-    if (!existingId) { await this.createJsonFile(folderId, name, kind, payload, monthYear, props); return 'created'; }
-    if (changed) { await this.updateJsonFile(existingId, payload); return 'updated'; }
+  async upsertDriveJson(existingId, changed, folderId, name, kind, payload, monthYear = '', props = {}, backend = this) {
+    if (!existingId) { await backend.createJsonFile(folderId, name, kind, payload, monthYear, props); return 'created'; }
+    if (changed) { await backend.updateJsonFile(existingId, payload); return 'updated'; }
     return '';
   }
 
@@ -517,7 +650,7 @@ export class DriveSyncService {
     if (new Set(cands.map(senseIdentity)).size !== cands.length) throw new Error('The selected meanings contain a duplicate definition.');
     const existing = this.getAllWords(), dup = cands.find(c => existing.some(w => senseIdentity(w) === senseIdentity(c)));
     if (dup) throw new Error(`That meaning of “${dup.word}” is already in ${notebook}. Choose a different meaning or edit the definition.`);
-    this.isFreshInstall = false; this.saveWords([...cands, ...existing]); this.refreshNotebooks(); return cands;
+    this.isFreshInstall = false; this.saveWords([...cands, ...existing], { silent: true }); this.emitChange('added'); this.refreshNotebooks(); return cands;
   }
 
   updateWord(wordId, patch = {}) {
@@ -691,13 +824,27 @@ export class DriveSyncService {
   async syncGoogleDrive() {
     if (this.syncPromise && this.syncGeneration === this.googleAuthGeneration) return this.syncPromise;
     this.syncGeneration = this.googleAuthGeneration;
-    const sync = this.performDriveSync().finally(() => { if (this.syncPromise === sync) this.syncPromise = null; });
+    const revision = this.pendingRevision, gen = this.googleAuthGeneration;
+    const sync = this.performDriveSync().catch(error => {
+      this.assertGoogleAuthGeneration(gen);
+      if (error.status !== 412) throw error;
+      this.resetDriveCache();
+      return this.performDriveSync();
+    }).then(result => {
+      this.assertGoogleAuthGeneration(gen);
+      if (revision && this.pendingRevision === revision) this.storage.removeItem(KEYS.dirty);
+      return result;
+    }).finally(() => { if (this.syncPromise === sync) this.syncPromise = null; });
     return (this.syncPromise = sync);
   }
 
   async performDriveSync() {
-    const gen = this.googleAuthGeneration; this.credentialCleanupPayloads.clear();
-    const folder = await this.findOrCreateBackupFolder(), files = await this.listBackupFiles(folder.id);
+    const gen = this.googleAuthGeneration; this.credentialCleanupPayloads.clear(); this.driveEtags.clear();
+    const { backupFile } = this.getDriveStatus();
+    const backend = backupFile ? await readBackupFile(backupFileBridge(), withoutDriveCredentials) : this;
+    const folder = backupFile ? { id: null } : await this.findOrCreateBackupFolder();
+    this.assertGoogleAuthGeneration(gen);
+    const files = await backend.listBackupFiles(folder.id);
     const monthlyFiles = new Map(), reviewFiles = [], imageFiles = [], settingsFiles = [];
     for (const f of files) {
       const k = f.appProperties?.kind;
@@ -705,20 +852,36 @@ export class DriveSyncService {
       else if (k === 'reviews') reviewFiles.push(f); else if (k === 'image-feedback-v2') imageFiles.push(f); else if (k === 'settings') settingsFiles.push(f);
     }
     const settingsFile = settingsFiles.sort((a, b) => (Date.parse(b.modifiedTime) || 0) - (Date.parse(a.modifiedTime) || 0))[0] || null;
+    const payloads = await backend.readBackupFiles([...monthlyFiles.values()].flat().concat(settingsFiles, reviewFiles, imageFiles), gen);
     const remoteByMonth = new Map(), reviewPayloads = [], imagePayloads = [];
-    for (const [my, grp] of monthlyFiles) { const list = []; for (const f of grp) list.push({ file: f, payload: await this.downloadJsonFile(f.id) }); remoteByMonth.set(my, list); }
-    for (const f of reviewFiles) { const p = await this.downloadJsonFile(f.id); if (Number(p?.schemaVersion) === SCHEMA_VERSION && Array.isArray(p.events)) reviewPayloads.push({ file: f, payload: p }); }
-    if (reviewPayloads.length) await this.reviewHistory.merge(reviewPayloads.flatMap(({ file, payload }) => payload.events.map(e => ({ ...e, deviceId: e.deviceId || file.appProperties?.deviceId || '' }))));
+    for (const [my, grp] of monthlyFiles) { const list = []; for (const f of grp) list.push({ file: f, payload: payloads.get(f.id) }); remoteByMonth.set(my, list); }
+    for (const f of reviewFiles) { const p = payloads.get(f.id); if (Number(p?.schemaVersion) === SCHEMA_VERSION && Array.isArray(p.events)) reviewPayloads.push({ file: f, payload: p }); }
+    const newReviews = reviewPayloads.filter(({ file }) => !this.driveCache.get(file.id)?.imported);
+    if (newReviews.length) await this.reviewHistory.merge(newReviews.flatMap(({ file, payload }) => payload.events.map(e => ({ ...e, deviceId: e.deviceId || file.appProperties?.deviceId || '' }))));
+    for (const { file } of newReviews) {
+      const cached = this.driveCache.get(file.id);
+      if (cached && !this.reviewHistory.error) cached.imported = true;
+    }
     const localReviewEvents = await this.getReviewEvents();
     for (const f of imageFiles) {
-      const p = await this.downloadJsonFile(f.id); if (p?.formatVersion !== 2 || !Array.isArray(p.records)) continue;
-      imagePayloads.push({ file: f, payload: p }); await this.imageHistory.merge(p.records.map(r => ({ ...r, deviceId: r.deviceId || f.appProperties?.deviceId || '' })), p.resetAt);
+      const p = payloads.get(f.id); if (p?.formatVersion !== 2 || !Array.isArray(p.records)) continue;
+      imagePayloads.push({ file: f, payload: p });
+      const cached = this.driveCache.get(f.id);
+      if (cached?.imported) continue;
+      this.assertGoogleAuthGeneration(gen);
+      await this.imageHistory.merge(p.records.map(r => ({ ...r, deviceId: r.deviceId || f.appProperties?.deviceId || '' })), p.resetAt);
+      if (cached) cached.imported = true;
     }
     const localWords = this.getAllWords(), localTombs = this.getTombstones();
     const allMonths = new Set([...localWords.map(w => w.monthYear), ...localTombs.map(t => t.monthYear), ...remoteByMonth.keys()].filter(Boolean));
     const finalWords = [], finalTombstones = [], isOwn = e => !e.deviceId || e.deviceId === this.deviceId, isOwnFile = ({ file }) => file.appProperties?.deviceId === this.deviceId;
     let createdFiles = 0, updatedFiles = 0, restoredWords = 0;
-    const trackUpsert = async (...a) => { const r = await this.upsertDriveJson(...a); if (r === 'created') createdFiles++; else if (r === 'updated') updatedFiles++; };
+    const trackUpsert = async (id, changed, name, kind, payload, month = '', properties = {}) => {
+      this.assertGoogleAuthGeneration(gen);
+      const result = await this.upsertDriveJson(id, changed, folder.id, name, kind, payload, month, properties, backend);
+      if (result === 'created') createdFiles++;
+      else if (result === 'updated') updatedFiles++;
+    };
 
     for (const my of allMonths) {
       const wordMap = new Map(), tombMap = new Map(), remotes = remoteByMonth.get(my) || [];
@@ -738,52 +901,63 @@ export class DriveSyncService {
       finalTombstones.push(...tombMap.values());
       const mw = finalWords.filter(w => w.monthYear === my), mt = finalTombstones.filter(t => t.monthYear === my), primary = remotes[0];
       const changed = !primary || dataSig(mw, mt) !== dataSig(arrOf(primary.payload.words).map(w => normalizeStoredWord(w, my, 'drive')).filter(Boolean), arrOf(primary.payload.tombstones).map(t => normalizeTombstone(t, my)).filter(Boolean));
-      await trackUpsert(primary?.file.id, changed, folder.id, `Dictionary ${my}.json`, 'month', { schemaVersion: SCHEMA_VERSION, app: 'KeepVocab', monthYear: my, updatedAt: new Date().toISOString(), words: sortById(mw), tombstones: sortById(mt) }, my);
+      await trackUpsert(primary?.file.id, changed, `Dictionary ${my}.json`, 'month', { schemaVersion: SCHEMA_VERSION, app: 'KeepVocab', monthYear: my, updatedAt: new Date().toISOString(), words: sortById(mw), tombstones: sortById(mt) }, my);
     }
 
-    const localSettings = this.getSettings(); let remoteSettingsPayload = null;
-    for (const f of settingsFiles) { const p = await this.downloadJsonFile(f.id, { cleanupCredentials: true }); if (f.id === settingsFile.id) remoteSettingsPayload = p; }
+    this.assertGoogleAuthGeneration(gen);
+    const localSettings = this.getSettings(), remoteSettingsPayload = payloads.get(settingsFile?.id);
     const remoteSettings = remoteSettingsPayload?.settings || {};
     let settings = mergeDriveSettings(localSettings, remoteSettings, { freshInstall: this.isFreshInstall });
     const pickRec = (l, r) => (r && (this.isFreshInstall || !l || recTs(r) > recTs(l)) ? r : l);
     const remoteGem = sanitizeGeminiBackupRecord(remoteSettingsPayload?.googleAiStudio), chosenGem = pickRec(getGeminiBackupRecord(this.storage), remoteGem);
     const remoteImg = sanitizeImageProviderBackupRecord(remoteSettingsPayload?.imageSearchProvider), chosenImg = pickRec(getImageProviderBackupRecord(this.storage), remoteImg);
     const settingsPayload = { schemaVersion: SCHEMA_VERSION, app: 'KeepVocab', updatedAt: new Date().toISOString(), settings: withoutDriveCredentials(settings), ...(chosenGem ? { googleAiStudio: chosenGem } : {}), ...(chosenImg ? { imageSearchProvider: chosenImg } : {}) };
-    if (!settingsFile) { await this.createJsonFile(folder.id, 'KeepVocab Settings.json', 'settings', settingsPayload); createdFiles += 1; }
+    if (!settingsFile) { await backend.createJsonFile(folder.id, 'KeepVocab Settings.json', 'settings', settingsPayload); createdFiles += 1; }
     else if (JSON.stringify([remoteSettings || {}, remoteGem || null, remoteImg || null]) !== JSON.stringify([settingsPayload.settings, chosenGem || null, chosenImg || null])) {
       const cleanup = this.credentialCleanupPayloads.get(settingsFile.id);
       if (cleanup?.etag && !/^W\//i.test(cleanup.etag)) { if (await this.updateSettingsBackup(settingsFile.id, settingsPayload)) updatedFiles += 1; }
-      else { await this.updateJsonFile(settingsFile.id, settingsPayload); updatedFiles += 1; }
+      else { await backend.updateJsonFile(settingsFile.id, settingsPayload); updatedFiles += 1; }
     }
 
     const ownRevFiles = reviewPayloads.filter(isOwnFile), ownEvents = mergeReviewEvents(localReviewEvents.filter(isOwn), ...ownRevFiles.map(i => i.payload.events));
-    if (ownEvents.length) await trackUpsert(ownRevFiles[0]?.file.id, !ownRevFiles.length || JSON.stringify(mergeReviewEvents(ownRevFiles[0].payload.events)) !== JSON.stringify(ownEvents), folder.id, `KeepVocab Reviews ${this.deviceId}.json`, 'reviews', { schemaVersion: SCHEMA_VERSION, app: 'KeepVocab', algorithm: 'FSRS-6', deviceId: this.deviceId, updatedAt: new Date().toISOString(), events: ownEvents }, '', { deviceId: this.deviceId });
+    if (ownEvents.length) await trackUpsert(ownRevFiles[0]?.file.id, !ownRevFiles.length || JSON.stringify(mergeReviewEvents(ownRevFiles[0].payload.events)) !== JSON.stringify(ownEvents), `KeepVocab Reviews ${this.deviceId}.json`, 'reviews', { schemaVersion: SCHEMA_VERSION, app: 'KeepVocab', algorithm: 'FSRS-6', deviceId: this.deviceId, updatedAt: new Date().toISOString(), events: ownEvents }, '', { deviceId: this.deviceId });
     await this.archiveLegacyImageLearning(settings.imageLearning);
     const ownImages = (await this.imageHistory.all()).filter(isOwn), ownImgFiles = imagePayloads.filter(isOwnFile);
     const parts = Math.max(Math.ceil(ownImages.length / IMAGE_HISTORY_CHUNK), ownImgFiles.length, this.imageHistory.resetAt ? 1 : 0);
     for (let part = 0; part < parts; part++) {
       const key = String(part).padStart(6, '0'), records = ownImages.slice(part * IMAGE_HISTORY_CHUNK, (part + 1) * IMAGE_HISTORY_CHUNK);
       const ex = ownImgFiles.find(({ file }) => file.appProperties?.part === key), payload = { schemaVersion: SCHEMA_VERSION, formatVersion: 2, app: 'KeepVocab', deviceId: this.deviceId, resetAt: this.imageHistory.resetAt, records };
-      await trackUpsert(ex?.file.id, !ex || JSON.stringify(mergeImageEvents(ex.payload.records)) !== JSON.stringify(records) || (ex.payload.resetAt || '') !== payload.resetAt, folder.id, `KeepVocab Photo Choices ${this.deviceId} ${key}.json`, 'image-feedback-v2', payload, '', { deviceId: this.deviceId, part: key });
+      await trackUpsert(ex?.file.id, !ex || JSON.stringify(mergeImageEvents(ex.payload.records)) !== JSON.stringify(records) || (ex.payload.resetAt || '') !== payload.resetAt, `KeepVocab Photo Choices ${this.deviceId} ${key}.json`, 'image-feedback-v2', payload, '', { deviceId: this.deviceId, part: key });
     }
+    this.assertGoogleAuthGeneration(gen);
     for (const [fileId, { payload }] of this.credentialCleanupPayloads) if (await this.updateSettingsBackup(fileId, payload)) updatedFiles += 1;
 
+    if (backupFile) {
+      this.assertGoogleAuthGeneration(gen);
+      await backend.commit();
+    }
+
+    // No awaits between this final local snapshot and persistence.
+    const byWord = indexReviewEvents(await this.getReviewEvents());
     settings = mergeDriveSettings(this.getSettings(), settings, { freshInstall: this.isFreshInstall });
     const mergedWords = new Map(finalWords.map(w => [w.id, w])), tombstones = new Map(finalTombstones.map(t => [t.id, t]));
     for (const latest of this.getAllWords()) mergedWords.set(latest.id, mergedWords.has(latest.id) ? mergeStoredWord(mergedWords.get(latest.id), latest) : latest);
     for (const item of this.getTombstones()) tombstones.set(item.id, mergeTombstone(tombstones.get(item.id), item));
     reconcileMergedMeanings(mergedWords, tombstones);
     finalTombstones.splice(0, finalTombstones.length, ...tombstones.values());
-    const byWord = indexReviewEvents(await this.getReviewEvents());
     finalWords.splice(0, finalWords.length, ...[...mergedWords.values()].filter(w => !wordIsDeleted(w, tombstones.get(w.id))).map(w => replayWordFsrsHistory(w, reviewEventsForWord(w, byWord), settings, { sourceFingerprint: sourceDefinitionFingerprint(w) })));
     this.assertGoogleAuthGeneration(gen); this.suppressEvents = true;
-    this.saveWords(finalWords, { silent: true }); this.saveTombstones(finalTombstones, { silent: true }); this.write(KEYS.settings, settings);
-    if (chosenGem) restoreGeminiBackupRecord(chosenGem, this.storage);
-    if (chosenImg) restoreImageProviderBackupRecord(chosenImg, this.storage);
-    this.refreshNotebooks(); this.suppressEvents = false;
+    try {
+      this.saveWords(finalWords, { silent: true });
+      this.saveTombstones(finalTombstones, { silent: true });
+      this.write(KEYS.settings, settings);
+      if (chosenGem && recTs(chosenGem) >= recTs(getGeminiBackupRecord(this.storage))) restoreGeminiBackupRecord(chosenGem, this.storage);
+      if (chosenImg && recTs(chosenImg) >= recTs(getImageProviderBackupRecord(this.storage))) restoreImageProviderBackupRecord(chosenImg, this.storage);
+      this.refreshNotebooks();
+    } finally { this.suppressEvents = false; }
     const lastSynced = new Date().toISOString();
     this.setDriveStatus({ isConnected: true, folderId: folder.id, lastSynced, lastError: null }); this.isFreshInstall = false;
-    return { folderId: folder.id, folderName: BACKUP_FOLDER, months: allMonths.size, restoredWords, createdFiles, updatedFiles, totalWords: finalWords.length, lastSynced };
+    return { folderId: folder.id, folderName: backupFile || BACKUP_FOLDER, months: allMonths.size, restoredWords, createdFiles, updatedFiles, totalWords: finalWords.length, lastSynced };
   }
 }
 

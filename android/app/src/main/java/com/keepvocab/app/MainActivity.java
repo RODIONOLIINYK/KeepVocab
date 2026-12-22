@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(AppUpdatePlugin.class);
         registerPlugin(DriveAuthPlugin.class);
+        registerPlugin(BackupFilePlugin.class);
         registerPlugin(NativeSpeechPlugin.class);
         registerPlugin(ReminderSettingsPlugin.class);
         registerPlugin(ModelStoragePlugin.class);

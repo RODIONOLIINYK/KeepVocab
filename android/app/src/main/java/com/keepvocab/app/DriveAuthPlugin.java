@@ -1,5 +1,6 @@
 package com.keepvocab.app;
 
+import android.accounts.Account;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.IntentSender;
@@ -11,6 +12,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.android.gms.auth.api.identity.AuthorizationClient;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.ClearTokenRequest;
 import com.google.android.gms.auth.api.identity.Identity;
 import com.google.android.gms.auth.api.identity.RevokeAccessRequest;
 import com.google.android.gms.common.api.ApiException;
@@ -40,7 +42,11 @@ public class DriveAuthPlugin extends Plugin {
     @PluginMethod
     public void authorize(PluginCall call) {
         boolean interactive = Boolean.TRUE.equals(call.getBoolean("interactive", true));
-        AuthorizationRequest request = AuthorizationRequest.builder().setRequestedScopes(REQUESTED_SCOPES).build();
+        AuthorizationRequest.Builder builder = AuthorizationRequest.builder().setRequestedScopes(REQUESTED_SCOPES);
+        String email = call.getString("email", "");
+        if (interactive) builder.setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT);
+        else if (!email.isBlank()) builder.setAccount(new Account(email, "com.google"));
+        AuthorizationRequest request = builder.build();
 
         client()
             .authorize(request)
@@ -71,6 +77,15 @@ public class DriveAuthPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void clearToken(PluginCall call) {
+        String token = call.getString("token", "");
+        if (token.isBlank()) { call.resolve(); return; }
+        client().clearToken(ClearTokenRequest.builder().setToken(token).build())
+            .addOnSuccessListener(unused -> call.resolve())
+            .addOnFailureListener(error -> rejectAuthorization(call, error));
+    }
+
+    @PluginMethod
     public void revoke(PluginCall call) {
         RevokeAccessRequest request = RevokeAccessRequest.builder().setScopes(REQUESTED_SCOPES).build();
         client()
@@ -88,8 +103,7 @@ public class DriveAuthPlugin extends Plugin {
 
         if (data == null) {
             String message = resultCode == Activity.RESULT_CANCELED
-                ? "Google authorization did not complete after account selection. Confirm Android OAuth client " +
-                    ANDROID_OAUTH_CLIENT_ID + " is registered for com.keepvocab.app and this APK's SHA-1, and that your account is an OAuth test user."
+                ? "Google sign-in was cancelled or blocked. Choose an account and allow Drive access to connect."
                 : "Google returned no authorization result. Please try again.";
             call.reject(message, "AUTH_NOT_COMPLETED");
             freeSavedCall();

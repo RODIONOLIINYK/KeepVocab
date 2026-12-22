@@ -1,3 +1,4 @@
+const { backupFileOperation } = require('./backupFile.cjs');
 const { app, BrowserWindow, dialog, ipcMain, nativeImage, net, protocol, screen, session, shell, systemPreferences, Tray } = require('electron');
 const { access, readFile, stat } = require('node:fs/promises');
 const path = require('node:path');
@@ -60,6 +61,10 @@ function configurePermissionsAndBridge() {
     const renewal = backgroundDrivePopups.get(event.sender);
     if (renewal) renewal.allowConsent = true;
   });
+  ipcMain.handle('keepvocab:backup-file', (event, args) => {
+    if (!isAppUrl(event.senderFrame?.url || '') || event.sender !== mainWindow?.webContents) throw new Error('Open KeepVocab to manage backups.');
+    return backupFileOperation(dialog, app.getPath('userData'), args);
+  });
   ipcMain.handle('keepvocab:model-storage', (event, args) => {
     if (!isAppUrl(event.senderFrame?.url || '')) throw new Error('Model storage is only available inside KeepVocab.');
     return modelStorageOperation(modelStorageRoot(app), args);
@@ -83,7 +88,7 @@ function configureNavigation(win) {
     const forget = () => { clearTimeout(timeout); if (backgroundDrivePopups.get(opener) === renewal) backgroundDrivePopups.delete(opener); };
     popup.once('closed', forget);
     popup.webContents.on('did-start-navigation', ({ url: dest, isMainFrame }) => {
-      if (!renewal.allowConsent || !isMainFrame || !isAllowedPopup(dest) || new URL(dest).searchParams.get('prompt') !== 'consent') return;
+      if (!renewal.allowConsent || !isMainFrame || !isAllowedPopup(dest) || !new URL(dest).searchParams.get('prompt')?.split(' ').includes('consent')) return;
       renewal.allowConsent = false; forget(); popup.setSkipTaskbar(false); popup.setFocusable(true); popup.show();
     });
   });

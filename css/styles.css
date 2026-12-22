@@ -1018,3 +1018,35 @@ body :is(button, summary, .nav-link-item) { touch-action: manipulation; -webkit-
   .week-mark { width: min(28px, 100%); }
   .study-plan summary i:first-child { display: none; }
 }
+
+.daily-challenge .challenge-heading, .challenge-week {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap;
+}
+.challenge-heading h2 { font: 700 1.15rem/1.25 var(--font-heading); }
+.challenge-heading strong { font-size: .85rem; color: var(--primary-green-hover); }
+.today-view .challenge-heading .text-action { min-height: 44px; margin-block: -8px; font-size: .88rem; }
+.daily-challenge ul { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.daily-challenge li {
+  display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 12px;
+  background: #eff6fb; color: #29516a; font-size: .86rem; font-weight: 600;
+}
+.daily-challenge li i { font-size: 1.05rem; width: 1.2em; text-align: center; }
+.daily-challenge li strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+.daily-challenge .earned { background: var(--primary-green-light); color: var(--duo-green-dark); }
+.challenge-week { font-size: .8rem; font-weight: 550; color: var(--text-muted); }
+.challenge-week b { display: inline-block; padding: 4px 9px; margin-right: 4px; border-radius: 20px; }
+.badge-bronze { color: #843e18; background: #ffe2cb; }
+.badge-silver { color: #405369; background: #e4ebf4; }
+.badge-gold { color: #745000; background: #ffec9e; }
+@media (max-width: 800px) {
+  .daily-challenge ul { grid-template-columns: 1fr; gap: 6px; }
+  .daily-challenge li { padding: 9px 12px; }
+}
+
+#drive-auth-modal [hidden] { display: none !important; }
+#drive-auth-modal .drive-modal-card { overflow-wrap: anywhere; }
+#drive-auth-modal .drive-modal-card p { line-height: 1.5; margin-top: 8px; }
+#drive-auth-modal button { min-height: 44px; }
+.today-title-actions { display: flex; align-items: center; gap: 8px; }
+.today-title-actions .backup-launch { display: inline-flex; align-items: center; gap: 6px; color: var(--primary-green-hover); }
+@media (max-width: 420px) { .today-title-actions .backup-launch span { display: none; } }

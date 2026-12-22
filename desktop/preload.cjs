@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('keepVocabDesktop', Object.freeze({
+  backupFile: args => ipcRenderer.invoke('keepvocab:backup-file', args),
   modelStorage: args => ipcRenderer.invoke('keepvocab:model-storage', args),
   checkForUpdates: () => ipcRenderer.invoke('keepvocab:check-update'),
   installUpdate: () => ipcRenderer.invoke('keepvocab:install-update'),

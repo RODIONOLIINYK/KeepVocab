@@ -333,5 +333,9 @@ export function renderLibraryView(container) {
     });
     on(container, '#export-library', 'click', () => downloadFile(`${safeDownloadName(month)}_Vocabulary.txt`, driveSync.exportDictionaryText(`${month} Vocabulary`)));
   }
+  viewOwner.refreshBackup = () => {
+    if (owned() && !editId && !deleteId && !reviewWords && !explaining && !expReview.length && !prepImages
+        && !container.contains(document.activeElement) && !q('details[open]')) render();
+  };
   render();
 }

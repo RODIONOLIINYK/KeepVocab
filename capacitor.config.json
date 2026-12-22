@@ -2,6 +2,7 @@
   "appId": "com.keepvocab.app",
   "appName": "KeepVocab",
   "webDir": "www",
+  "loggingBehavior": "none",
   "server": {
     "androidScheme": "https"
   },

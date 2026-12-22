@@ -1,3 +1,4 @@
+import { dailyChallenge } from '../services/challenges.js';
 import { renderStreakWeekStrip } from './StreakCelebration.js?v=18917';
 import { ensureDailyStudyPlan, getActivePracticeWords, getScheduledPracticeWords } from '../services/wordSelection.js?v=18908';
 import { driveSync } from '../services/driveSync.js?v=18908';
@@ -44,7 +45,7 @@ export function updateDashboardStreakUI(root, settings, onNavigate) {
   }
 }
 
-function refreshDashboard(container, onNavigate) {
+export function refreshDashboard(container, onNavigate) {
   const focus = globalThis.document?.activeElement, inView = container.contains?.(focus);
   const id = inView ? focus.id : null, mode = inView ? focus.dataset?.practiceView : null;
   const planOpen = container.querySelector('.study-plan')?.open;
@@ -64,6 +65,25 @@ export function dashboardWorkoutState(session, plan, hasWords) {
   if (plan.isPlanComplete) return { heading: 'Study plan complete', description: `You finished ${plural(plan.completedTodayCount)} in today’s plan. ${plan.reviseTomorrowCount ? `${plural(plan.reviseTomorrowCount)} scheduled for the next study day.` : 'Your next plan starts at 8:00 AM.'}`, action: 'Explore your library', state: 'complete' };
   return hasWords ? { heading: 'You’re all caught up.', description: 'Your words are resting. A fresh plan arrives at 8:00 AM. You can explore your library anytime.', action: 'Explore your library', state: 'resting' }
     : { heading: 'Start with one word', description: 'Save a word you want to remember. We’ll help you learn it, then bring it back at the right time.', action: 'Add your first word', state: 'empty' };
+}
+
+export function renderChallenge(settings) {
+  const { answered, correct, recalled, remaining, days, badge, next } = dailyChallenge(settings);
+  const tasks = [['fa-flag-checkered', 'Finish 3 exercises', answered, 3],
+    ['fa-bullseye', 'Get 2 right', correct, 2], ['fa-keyboard', 'Recall 1 without hints', recalled, 1]];
+  return `<section class="spec-card daily-challenge" aria-labelledby="challenge-heading">
+    <div class="challenge-heading">
+      <h2 id="challenge-heading">${remaining ? 'Daily challenge' : 'Daily challenge complete!'}</h2>
+      ${remaining ? '<button class="text-action" data-practice-view="recall">Practice recall <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>' : '<strong>See you tomorrow</strong>'}
+    </div>
+    <ul>${tasks.map(([icon, label, count, goal]) => `<li class="${count === goal ? 'earned' : ''}">
+      <i class="fa-solid ${count === goal ? 'fa-circle-check' : icon}" aria-hidden="true"></i>
+      <span>${label}</span><strong>${count}/${goal}</strong></li>`).join('')}</ul>
+    <div class="challenge-week">
+      <span>${badge ? `<b class="badge-${badge.toLowerCase()}">${badge}</b> ` : ''}${days}/7 days complete this week</span>
+      <span>${next}</span>
+    </div>
+  </section>`;
 }
 
 export function renderDashboardView(container, onNavigate) {
@@ -89,7 +109,9 @@ export function renderDashboardView(container, onNavigate) {
   container.innerHTML = `<section class="today-view" data-streak-state="${streakState(streak)}" aria-labelledby="today-heading">
     <div class="content-title-row today-title-row">
       <div><span class="eyebrow"><i class="fa-solid fa-book-bookmark" aria-hidden="true"></i> ${notebook}</span><h1 id="today-heading">Today</h1></div>
-      <button class="status-pill offline today-settings-button" id="today-settings" aria-label="Settings"><i class="fa-solid fa-sliders" aria-hidden="true"></i><span>Settings</span></button>
+      <div class="today-title-actions">
+      <button class="status-pill offline backup-launch" id="today-backup" aria-label="Google Drive backup"><i class="fa-brands fa-google-drive" aria-hidden="true"></i><span>Backup</span></button>
+      <button class="status-pill offline today-settings-button" id="today-settings" aria-label="Settings"><i class="fa-solid fa-sliders" aria-hidden="true"></i><span>Settings</span></button></div>
     </div>
     <div class="today-focus${hasWords ? '' : ' is-empty'}">
       <article class="spec-card daily-workout-card is-${workout.state}" aria-labelledby="workout-heading">
@@ -118,6 +140,7 @@ export function renderDashboardView(container, onNavigate) {
         </div>
       </section>` : ''}
     </div>
+    ${hasWords ? renderChallenge(settings) : ''}
     ${hasWords ? `<details class="spec-card study-plan">
       <summary><i class="fa-solid fa-calendar-check" aria-hidden="true"></i><strong>Study plan</strong><span>${session.wordCount ? `${plural(session.wordCount)} ready now` : plan.waitingTodayCount ? `${plural(plan.waitingTodayCount)} later today` : 'No reviews due'}</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
       <div class="daily-plan-overview">
@@ -131,14 +154,16 @@ export function renderDashboardView(container, onNavigate) {
       ${hasWords ? `<section class="spec-card practice-launchpad" aria-labelledby="practice-heading"><div class="card-header-bar"><div><h2 id="practice-heading">Practice by skill</h2></div><i class="fa-solid fa-dumbbell" aria-hidden="true"></i></div><div class="practice-quick-grid">${MODES.map(([view, icon, title, copy], i) => `<button class="practice-quick-card" style="--i:${i}" data-practice-view="${view}"><i class="fa-solid ${icon}" aria-hidden="true"></i><span><strong>${title}</strong><small>${copy}</small></span><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>`).join('')}</div></section>` : ''}
       <aside class="today-insights">
         <section class="spec-card today-insight-card"><div class="card-header-bar"><h2>Your vocabulary</h2><i class="fa-solid fa-book-open" aria-hidden="true"></i></div><div class="today-section-heading"><div><h3>${wordCount} saved ${wordCount === 1 ? 'word' : 'words'}</h3><small>${plural(active.length, 'tracked meaning')} in ${notebook}</small></div></div><div class="mastery-mini-list"><div><span>Recognized</span><strong>${stages.recognized + stages.recalled + stages.context + stages.productive}</strong></div><div><span>Reliably recalled</span><strong>${stages.recalled + stages.context + stages.productive}</strong></div><div><span>Used in context</span><strong>${stages.context + stages.productive}</strong></div><div><span>Used productively</span><strong>${stages.productive}</strong></div></div><button class="text-action" data-practice-view="stats">See your progress <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button></section>
-        <section class="spec-card today-insight-card compact"><span class="cloud-dot ${driveOn ? 'connected' : auth.lastError ? 'error' : ''}"><i class="fa-solid fa-cloud" aria-hidden="true"></i></span><div><strong>${driveOn ? 'Drive backup active' : auth.lastError ? 'Backup needs attention' : 'Keep your words safe'}</strong><small>${escapeHtml(driveOn ? `Auto-sync on · ${auth.lastSynced ? `Last sync ${new Date(auth.lastSynced).toLocaleDateString()}` : 'saving in background'}` : auth.lastError || 'Set up Drive backup in Settings')}</small></div><button class="icon-action" id="dashboard-drive-settings" aria-label="Open backup settings"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button></section>
+        <section class="spec-card today-insight-card compact"><span class="cloud-dot ${driveOn ? 'connected' : auth.lastError ? 'error' : ''}"><i class="fa-solid fa-cloud" aria-hidden="true"></i></span><div><strong id="drive-title">${driveOn ? 'Drive backup active' : auth.lastError ? 'Backup needs attention' : 'Keep your words safe'}</strong><small data-drive-detail>${escapeHtml(driveOn ? `Auto-sync on · ${auth.lastSynced ? `Last sync ${new Date(auth.lastSynced).toLocaleDateString()}` : 'saving in background'}` : auth.lastError || 'Choose a backup location')}</small></div><button class="icon-action" id="dashboard-drive-settings" aria-label="Open backup settings"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button></section>
       </aside>
     </div></section>`;
   on(container, '#start-quick', 'click', () => go('quick', onNavigate));
   on(container, '#start-daily-session', 'click', () => session.exercises.length ? go('review', onNavigate) : practice.length ? go('library', onNavigate) : document.getElementById('btn-header-quick-add')?.click());
   container.querySelectorAll('[data-practice-view]').forEach(button => button.addEventListener('click', () => go(button.dataset.practiceView, onNavigate)));
   on(container, '#today-settings', 'click', () => go('settings', onNavigate));
-  on(container, '#dashboard-drive-settings', 'click', () => go('settings', onNavigate));
+  for (const button of ['#today-backup', '#dashboard-drive-settings']) {
+    on(container, button, 'click', () => document.getElementById('btn-open-drive-auth')?.click());
+  }
   const refreshAt = Math.min(...[plan.nextReadyAt, plan.nextEvaluationAt].map(v => Date.parse(v || '')).filter(Number.isFinite));
   if (Number.isFinite(refreshAt)) {
     refreshTimer = setTimeout(() => {

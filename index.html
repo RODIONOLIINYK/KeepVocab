@@ -18,7 +18,7 @@
   <link rel="preload" as="image" type="image/webp" href="assets/keepvocab-sprig-talk-open.webp">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <link rel="stylesheet" href="css/icons.css?v=18908">
-  <link rel="stylesheet" href="css/styles.css?v=18919">
+  <link rel="stylesheet" href="css/styles.css?v=18920">
   <link rel="stylesheet" href="css/polish.css?v=18917">
 </head>
 <body>
@@ -133,20 +133,22 @@
     <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="drive-auth-title">
       <div class="drive-modal-head">
         <div class="drive-modal-badge"><i class="fa-brands fa-google-drive"></i></div>
-        <h2 id="drive-auth-title">Automatic Google Drive backup</h2>
-        <p>Reinstall safely: reconnect the same Google account and the app restores every monthly vocabulary archive.</p>
+        <h2 id="drive-auth-title">Back up your words</h2>
+        <p>Your library, practice history and preferences stay on this device when you disconnect.</p>
       </div>
-
       <div class="drive-modal-body">
-        <div class="drive-modal-card">
-          <strong>Dedicated backup folder</strong>
-          <p>The app creates <strong>KeepVocab Dictionary Backup</strong> in My Drive. It stores one JSON file per adding month, such as <strong>Dictionary July 2026.json</strong>, plus one settings file. Unrelated Drive files are never read.</p>
+        <div class="drive-modal-card" id="file-backup-actions" hidden>
+          <strong>Use your Google Drive</strong>
+          <p id="file-backup-help"></p>
+          <button class="btn-green-solid drive-oauth-btn" id="create-backup-file">Create backup file</button>
+          <button class="status-pill offline drive-oauth-btn" id="open-backup-file">Open existing backup</button>
+          <p>On other devices, open the same KeepVocab.json to merge your words. Use a private folder. Anyone with file access can read your backup.</p>
         </div>
-
         <div class="drive-modal-card">
-          <strong>Google Drive connection</strong>
-          <p>Access is limited to files this app creates. On this device, the short-lived Drive session is saved locally so reloads stay connected. Disconnecting removes it.</p>
-          <button class="btn-green-solid drive-oauth-btn" id="btn-modal-oauth"><i class="fa-brands fa-google-drive"></i> Connect and synchronize</button>
+          <strong id="drive-connection-name">Google sign-in</strong>
+          <p id="drive-sign-in-hint">For accounts with access to the original monthly Drive backups.</p>
+          <p data-drive-detail></p>
+          <button class="status-pill offline drive-oauth-btn" id="btn-modal-oauth"><i class="fa-brands fa-google-drive"></i> Sign in with Google</button>
           <div id="drive-connected-actions" class="drive-connected-actions" hidden>
             <button class="status-pill connected" id="btn-sync-drive-now"><i class="fa-solid fa-rotate"></i> Sync now</button>
             <button class="status-pill offline" id="btn-disconnect-drive"><i class="fa-solid fa-link-slash"></i> Disconnect</button>
@@ -162,6 +164,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=18919"></script>
+  <script type="module" src="js/app.js?v=18920"></script>
 </body>
 </html>

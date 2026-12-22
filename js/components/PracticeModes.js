@@ -1,3 +1,4 @@
+import { dailyChallenge } from '../services/challenges.js';
 import { definitionForLearning, exampleForLearning } from '../services/learningDefinitions.js?v=18908';
 import { driveSync } from '../services/driveSync.js?v=18908';
 import { preloadAudioUrl, speakWord } from '../services/speechService.js?v=18912';
@@ -57,6 +58,15 @@ export function renderQuickRound(container, onNavigate) {
   renderWordRound(container, onNavigate, all, round, true);
 }
 
+export function renderRecallChallenge(container, onNavigate) {
+  const settings = driveSync.getSettings(), all = getActivePracticeWords(driveSync);
+  const { remaining } = dailyChallenge(settings);
+  if (!remaining || !all.length) return go('dashboard', onNavigate);
+  const round = buildQuickRound(all, settings, remaining).map(item => ({ ...item, typed: true }));
+  if (!round.length) return go('dashboard', onNavigate);
+  renderWordRound(container, onNavigate, all, round, true, true);
+}
+
 export function renderChooseWordMode(container, onNavigate) {
   const all = getActivePracticeWords(driveSync);
   const queue = selectPracticeWords(all, { mode: 'choose-word', settings: ensureDailyStudyPlan(driveSync), useDailyPlan: true, allowCompletedPlanWords: true, minWords: 2 });
@@ -65,14 +75,24 @@ export function renderChooseWordMode(container, onNavigate) {
   renderWordRound(container, onNavigate, all, queue.map(word => ({ word, scheduled: true })), false);
 }
 
-function renderWordRound(container, onNavigate, all, round, quick) {
-  const mode = quick ? 'quick' : 'choose-word', label = quick ? 'Quick round' : 'Choose Word';
+function renderWordRound(container, onNavigate, all, round, quick, challenge = false) {
+  const mode = quick ? 'quick' : 'choose-word', label = challenge ? 'Daily challenge' : quick ? 'Quick round' : 'Choose Word';
   const scheduled = round.filter(item => item.scheduled).map(item => item.word);
   if (scheduled.length) recordModeWordSelections(driveSync, scheduled, { mode });
   const sessionStart = Date.now(), choiceState = { targetId: null, options: [] };
   let index = 0, score = 0, combo = 0, startedAt = performance.now(), result = null;
 
   function finish() {
+    if (challenge) {
+      const { remaining, days, badge, next } = dailyChallenge(driveSync.getSettings());
+      const again = { id: 'recall-again', label: 'Try again', run: () => renderRecallChallenge(container, onNavigate) };
+      return showPracticeNotice(container, {
+        complete: !remaining, title: remaining ? 'Keep practicing' : 'Daily challenge complete!',
+        detail: remaining ? `You got ${score} of ${round.length} right. Recall ${remaining} more ${remaining === 1 ? 'word' : 'words'} without hints to finish.`
+          : `${badge ? badge + ' earned! ' : ''}${days}/7 days complete this week · ${next}.`,
+        actions: [...(remaining ? [again] : []), { id: 'recall-home', label: 'Back to Today', secondary: Boolean(remaining), run: () => go('dashboard', onNavigate) }]
+      });
+    }
     if (!quick) return showPracticeNotice(container, { complete: true, title: 'Choose Word complete', detail: `You matched ${score} of ${round.length} definitions. Missed meanings will come first next time.`, actions: [{ id: 'choose-again', label: 'Try again', run: () => renderChooseWordMode(container, onNavigate) }, { id: 'choose-dashboard', label: 'Back to Today', secondary: true, run: () => go('dashboard', onNavigate) }] });
     return go('dashboard', onNavigate);
   }
@@ -105,7 +125,7 @@ function renderWordRound(container, onNavigate, all, round, quick) {
       ? answered ? '' : '<form class="practice-answer-form" id="quick-form"><input id="quick-answer" aria-label="Your answer" placeholder="Type the word" autocomplete="off" autocapitalize="none" spellcheck="false" required><button class="btn-green-solid" data-sound="none">Check</button></form>'
       : renderChoiceGrid({ options: stableWordChoices(choiceState, word, all), targetId: word.id, selectedId: result?.value ?? null });
     const feedback = renderAnswerFeedback({ answered, correct, answer: word.word, detail: exampleForLearning(word) || '',
-      recallType: typed ? 'free-recall' : 'recognition', nextId: 'choose-next', nextLabel: index + 1 === round.length ? (quick ? 'Back to Today' : 'See result') : 'Next question' });
+      recallType: typed ? 'free-recall' : 'recognition', nextId: 'choose-next', nextLabel: index + 1 === round.length ? (quick && !challenge ? 'Back to Today' : 'See result') : 'Next question' });
     renderPracticeFrame(container, `<section class="full-view-stack"><div class="spec-card practice-shell${comboShellClasses(combo)}">
       ${renderPracticeHeader({ exitId: 'choose-exit', label, current: index, total: round.length, score, answered })}
       <div class="practice-prompt choose-prompt">${renderPracticeMascot({ heading: typed ? 'Write the word' : 'Pick the matching word', bubbleHtml, answered, correct, combo })}

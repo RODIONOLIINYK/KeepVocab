@@ -1,3 +1,4 @@
+import { backupFileBridge } from './services/backupFile.js';
 import { getActivePracticeWords, getScheduledPracticeWords } from './services/wordSelection.js?v=18908';
 import { setupAddWordModal } from './components/AddWordModal.js?v=18908';
 import { startAutomaticUpdateChecks } from './services/appUpdates.js?v=18908';
@@ -15,11 +16,11 @@ import { setupMobileViewport } from './utils/mobileViewport.js';
 import { backfillLibraryTranslations } from './services/libraryTranslations.js?v=18908';
 import { renderLibraryView } from './components/LibraryView.js?v=18908';
 import { renderStatsView } from './components/StatsView.js?v=18913';
-import { renderSpellingMode, renderChooseWordMode, renderQuickRound } from './components/PracticeModes.js?v=18915';
+import { renderSpellingMode, renderChooseWordMode, renderRecallChallenge, renderQuickRound } from './components/PracticeModes.js?v=18915';
 import { renderVisualMatchMode } from './components/VisualMatchMode.js?v=18915';
 import { renderMatchSprintMode, teardownMatchSprintMode } from './components/MatchSprintMode.js?v=18908';
 import { renderSpeakingMode, teardownSpeakingMode } from './components/SpeakingMode.js?v=18908';
-import { renderDashboardView, updateDashboardStreakUI } from './components/DashboardView.js?v=18915';
+import { refreshDashboard, renderDashboardView, updateDashboardStreakUI } from './components/DashboardView.js?v=18915';
 import { showStreakCelebration } from './components/StreakCelebration.js?v=18917';
 import { dismissComboCelebration } from './components/ComboCelebration.js?v=18917';
 import { getStreakSummary } from './services/studyActivity.js';
@@ -31,8 +32,8 @@ import { renderUseItMode, teardownUseItMode } from './components/UseItMode.js?v=
 import { renderSettingsView, requestImageModelDownload } from './components/SettingsView.js?v=18915';
 
 const $ = id => document.getElementById(id);
-const IMMERSIVE = ['quick', 'review', 'spelling', 'choose', 'visual', 'match', 'flashcards', 'context', 'sentence', 'useit', 'library', 'stats', 'settings'];
-const VIEWS = { quick: renderQuickRound, review: renderDailySessionMode, library: renderLibraryView, stats: renderStatsView, spelling: renderSpellingMode, choose: renderChooseWordMode, visual: renderVisualMatchMode, match: renderMatchSprintMode, flashcards: renderFlashcardsMode, context: renderContextQuizMode, sentence: renderSentenceBuilderMode, useit: renderUseItMode, speaking: renderSpeakingMode, settings: renderSettingsView };
+const IMMERSIVE = ['recall', 'quick', 'review', 'spelling', 'choose', 'visual', 'match', 'flashcards', 'context', 'sentence', 'useit', 'library', 'stats', 'settings'];
+const VIEWS = { recall: renderRecallChallenge, quick: renderQuickRound, review: renderDailySessionMode, library: renderLibraryView, stats: renderStatsView, spelling: renderSpellingMode, choose: renderChooseWordMode, visual: renderVisualMatchMode, match: renderMatchSprintMode, flashcards: renderFlashcardsMode, context: renderContextQuizMode, sentence: renderSentenceBuilderMode, useit: renderUseItMode, speaking: renderSpeakingMode, settings: renderSettingsView };
 const TEARDOWNS = { match: teardownMatchSprintMode, speaking: teardownSpeakingMode, useit: teardownUseItMode, review: teardownDailySessionMode };
 
 for (const w of driveSync.getWords()) {
@@ -249,9 +250,9 @@ function navigateTo(viewName) {
   document.body.classList.toggle('dashboard-view', viewName === 'dashboard');
   document.body.classList.toggle('immersive-view', IMMERSIVE.includes(viewName));
   if ($('active-month-label')) $('active-month-label').textContent = driveSync.getActiveNotebook().replace(/ Vocabulary$/, '');
-  document.querySelectorAll('.nav-link-item').forEach(l => { const a = l.getAttribute('data-view') === (viewName === 'quick' ? 'review' : viewName); l.classList.toggle('active', a); a ? l.setAttribute('aria-current', 'page') : l.removeAttribute('aria-current'); });
+  document.querySelectorAll('.nav-link-item').forEach(l => { const a = l.getAttribute('data-view') === (['quick', 'recall'].includes(viewName) ? 'review' : viewName); l.classList.toggle('active', a); a ? l.setAttribute('aria-current', 'page') : l.removeAttribute('aria-current'); });
   const container = $('view-container'); if (!container) return;
-  if (VIEWS[viewName]) VIEWS[viewName](container, navigateTo); else { renderDashboardView(container, navigateTo); updateDashboardDerivedState(); }
+  if (VIEWS[viewName]) { VIEWS[viewName](container, navigateTo); if (viewName === 'settings') renderConnectionState(); } else { renderDashboardView(container, navigateTo); updateDashboardDerivedState(); }
   window.scrollTo({ top: 0, left: 0, behavior: 'auto' }); container.classList.remove('view-enter');
   if (viewEnterTimer) window.clearTimeout(viewEnterTimer);
   requestAnimationFrame(() => { container.classList.add('view-enter'); viewEnterTimer = window.setTimeout(() => container.classList.remove('view-enter'), 200); });
@@ -262,68 +263,132 @@ function navigateTo(viewName) {
 
 const setupNavigation = () => document.querySelectorAll('.nav-link-item').forEach(l => l.addEventListener('click', e => { e.preventDefault(); const v = l.getAttribute('data-view'); location.hash === `#${v}` ? navigateTo(v) : (location.hash = v); }));
 
+const syncedCount = n => `${n} ${n === 1 ? 'word' : 'words'}`;
+
 function setupDriveBackupModal() {
   const modal = $('drive-auth-modal'), btnOAuth = $('btn-modal-oauth'), btnSync = $('btn-sync-drive-now'), status = $('drive-auth-status');
   $('btn-open-drive-auth').addEventListener('click', () => { status.textContent = ''; modal.classList.add('active'); });
   $('btn-close-modal').addEventListener('click', () => modal.classList.remove('active'));
+  $('file-backup-help').textContent = usesNativeGoogleAuthorization()
+    ? 'In the file picker, open the menu and choose your account under Drive. The Drive app handles cloud sync.'
+    : 'Choose a folder in Google Drive for desktop. Drive syncs the file across your devices.';
+  const create = $('create-backup-file'), open = $('open-backup-file');
+  for (const [button, action] of [[create, 'create'], [open, 'open']]) {
+    button.addEventListener('click', async () => {
+      create.disabled = open.disabled = btnOAuth.disabled = true;
+      status.textContent = 'Choose your backup file…';
+      try {
+        const result = await driveSync.connectBackupFile(action);
+        if (!result) { status.textContent = ''; return; }
+        onDriveSynced(result);
+        status.textContent = `Synced ${syncedCount(result.totalWords)} with ${result.folderName}. Your storage provider handles cloud upload.`;
+        showToast('Automatic file backup connected.');
+      } catch (error) {
+        status.textContent = error.message;
+        renderConnectionState();
+      } finally { create.disabled = open.disabled = btnOAuth.disabled = false; }
+    });
+  }
   btnOAuth.addEventListener('click', async () => {
+    create.disabled = open.disabled = true;
     const orig = btnOAuth.innerHTML; btnOAuth.disabled = true; btnOAuth.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Waiting for Google…';
     status.textContent = usesNativeGoogleAuthorization() ? 'Choose the Google account that will store your KeepVocab backup.' : 'Complete authorization in the Google dialog.';
     $('pill-syncing').style.display = 'inline-flex';
     try {
-      const r = await driveSync.connectGoogleDrive(); updateDashboardDerivedState(); queueSmartReminderRefresh(); syncedDriveRevision = driveChangeRevision; lastAutomaticDriveSyncAt = Date.now();
-      status.textContent = `Backed up ${r.totalWords} words across ${r.months} monthly files in “${r.folderName}”.`; showToast('Google Drive connected. The current screen was left untouched.');
-    } catch (e) { renderConnectionState(); status.textContent = e.message; showToast(e.message, 'error'); } finally { btnOAuth.disabled = false; btnOAuth.innerHTML = orig; }
+      const r = await driveSync.connectGoogleDrive(); onDriveSynced(r);
+      status.textContent = `Backed up ${syncedCount(r.totalWords)} across ${r.months} monthly files in “${r.folderName}”.`; showToast('Google Drive connected. The current screen was left untouched.');
+    } catch (e) { renderConnectionState(); status.textContent = e.message; showToast(e.message, 'error'); } finally { create.disabled = open.disabled = btnOAuth.disabled = false; btnOAuth.innerHTML = orig; }
   });
   btnSync.addEventListener('click', async () => {
     const orig = btnSync.innerHTML; btnSync.disabled = true; btnSync.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Syncing…';
     try {
-      const rev = driveChangeRevision, r = await runDriveSync(); syncedDriveRevision = Math.max(syncedDriveRevision, rev); lastAutomaticDriveSyncAt = Date.now();
-      status.textContent = `Synchronized ${r.totalWords} words across ${r.months} monthly files.`; showToast('Google Drive backup is up to date. Your current screen was not refreshed.');
+      const r = await runDriveSync();
+      status.textContent = `Synced ${syncedCount(r.totalWords)} with ${r.folderName}.`;
+      showToast(hasPendingDriveChanges() ? 'Newer changes are queued for backup.' : 'Backup saved.');
     } catch (e) { status.textContent = e.message; showToast(e.message, 'error'); } finally { btnSync.disabled = false; btnSync.innerHTML = orig; }
   });
-  $('btn-disconnect-drive').addEventListener('click', () => { driveSync.disconnectGoogleDrive(); markDriveDirty(false); renderConnectionState(); status.textContent = 'Google Drive disconnected. The local cache remains available on this device.'; showToast('Google Drive disconnected.'); });
+  $('btn-disconnect-drive').addEventListener('click', () => { driveSync.disconnectGoogleDrive(); cancelDriveTimer(); renderConnectionState(); status.textContent = 'Backup disconnected. Your words remain on this device.'; showToast('Backup disconnected.'); });
 }
 
-let automaticSyncTimer = null;
-let driveChangeRevision = driveSync.storage?.getItem?.('keepvocab_drive_dirty') ? 1 : 0;
-let syncedDriveRevision = 0, lastAutomaticDriveSyncAt = 0, automaticSyncRunning = false, driveResumeRunning = false;
-function markDriveDirty(dirty) { try { dirty ? driveSync.storage?.setItem?.('keepvocab_drive_dirty', '1') : driveSync.storage?.removeItem?.('keepvocab_drive_dirty'); } catch { /* ignore */ } }
+let automaticSyncTimer = null, timerDueAt = 0, retryAt = 0;
+let lastAutomaticDriveSyncAt = 0, automaticSyncRunning = false, driveResumeRunning = false;
+
+function onDriveSynced(result) {
+  if (result?.restoredWords) {
+    const container = document.getElementById('view-container');
+    if (container.querySelector?.('.today-view')) refreshDashboard(container, navigateTo);
+    if (container.querySelector?.('.library-view')) container.libraryViewOwner?.refreshBackup?.();
+  }
+  lastAutomaticDriveSyncAt = Date.now();
+  retryAt = 0;
+  updateDashboardDerivedState();
+  queueSmartReminderRefresh();
+  scheduleAutomaticDriveSync();
+}
 
 async function runDriveSync() {
   document.getElementById('pill-syncing').style.display = 'inline-flex';
-  try { const result = await driveSync.syncGoogleDrive(); markDriveDirty(false); updateDashboardDerivedState(); queueSmartReminderRefresh(); return result; }
-  catch (error) {
-    const auth = driveSync.getDriveStatus(), transient = driveSync.isTransientNetworkError?.(error) && !driveSync.isInteractiveAuthError?.(error);
-    driveSync.setDriveStatus({ isConnected: auth.isConnected, remembered: auth.remembered, lastError: transient ? null : error.message }); renderConnectionState(); throw error;
+  try {
+    const result = await driveSync.syncGoogleDrive();
+    onDriveSynced(result);
+    return result;
+  } catch (error) {
+    if (error.code === 'DRIVE_AUTH_CANCELLED') throw error;
+    const auth = driveSync.getDriveStatus(), transient = !auth.backupFile && driveSync.isTransientNetworkError(error) && !driveSync.isInteractiveAuthError(error);
+    retryAt = Date.now() + (transient ? 10_000 : DRIVE_SYNC_MIN_INTERVAL_MS);
+    driveSync.setDriveStatus({ isConnected: auth.isConnected, remembered: auth.remembered, lastError: transient ? null : error.message });
+    renderConnectionState();
+    throw error;
   } finally { document.getElementById('pill-syncing').style.display = 'none'; }
 }
-function hasPendingDriveChanges() { return driveChangeRevision > syncedDriveRevision; }
+function hasPendingDriveChanges() { return Boolean(driveSync.pendingRevision); }
 function canRunAutomaticDriveSync() { const a = driveSync.getDriveStatus(); return Boolean(a.isConnected || a.remembered) && globalThis.navigator?.onLine !== false; }
+function cancelDriveTimer() {
+  if (automaticSyncTimer) window.clearTimeout(automaticSyncTimer);
+  automaticSyncTimer = null;
+}
 function scheduleAutomaticDriveSync() {
-  if (!canRunAutomaticDriveSync() || !hasPendingDriveChanges() || automaticSyncTimer || automaticSyncRunning || driveResumeRunning) return;
-  automaticSyncTimer = window.setTimeout(flushAutomaticDriveSync, backgroundSyncDelay(lastAutomaticDriveSyncAt));
+  if (!canRunAutomaticDriveSync() || !hasPendingDriveChanges() || automaticSyncRunning || driveResumeRunning) return;
+  const now = Date.now();
+  // New words preempt the practice throttle. Coalesce the notebook and feedback writes from the same save.
+  const delay = retryAt > now ? retryAt - now : driveSync.pendingRevision.startsWith('add:') ? 250 : backgroundSyncDelay(lastAutomaticDriveSyncAt, now);
+  if (automaticSyncTimer && timerDueAt <= now + delay) return;
+  cancelDriveTimer();
+  timerDueAt = now + delay;
+  automaticSyncTimer = window.setTimeout(flushAutomaticDriveSync, delay);
 }
 async function flushAutomaticDriveSync({ pullRemote = false } = {}) {
-  automaticSyncTimer = null;
+  cancelDriveTimer();
   if (!canRunAutomaticDriveSync() || automaticSyncRunning || driveResumeRunning || (!pullRemote && !hasPendingDriveChanges())) return;
-  const rev = driveChangeRevision; automaticSyncRunning = true; lastAutomaticDriveSyncAt = Date.now();
-  try { await runDriveSync(); syncedDriveRevision = Math.max(syncedDriveRevision, rev); if (!hasPendingDriveChanges()) markDriveDirty(false); lastAutomaticDriveSyncAt = Date.now(); }
+  automaticSyncRunning = true;
+  try { await runDriveSync(); }
   catch (error) { console.warn('Automatic Drive backup failed.', error); }
-  finally { automaticSyncRunning = false; if (hasPendingDriveChanges()) scheduleAutomaticDriveSync(); }
+  finally { automaticSyncRunning = false; scheduleAutomaticDriveSync(); }
 }
 function setupAutomaticDriveBackup() {
-  const onChange = () => { updateDashboardDerivedState(); queueSmartReminderRefresh(); driveChangeRevision += 1; markDriveDirty(true); scheduleAutomaticDriveSync(); };
-  window.addEventListener('keepvocab:data-changed', onChange);
-  window.addEventListener('storage', e => { if (['keepvocab_words_db', 'keepvocab_settings', 'keepvocab_drive_tombstones'].includes(e?.key)) onChange(); });
-  window.addEventListener('online', () => { resumeRememberedDriveConnection(); scheduleAutomaticDriveSync(); });
-  window.addEventListener('pagehide', () => { if (!hasPendingDriveChanges() || !canRunAutomaticDriveSync()) return; if (automaticSyncTimer) { window.clearTimeout(automaticSyncTimer); automaticSyncTimer = null; } void flushAutomaticDriveSync(); });
+  const onChange = () => { updateDashboardDerivedState(); queueSmartReminderRefresh(); scheduleAutomaticDriveSync(); };
+  window.addEventListener('keepvocab:data-changed', e => {
+    if (!e?.detail?.revision) driveSync.markPending(e?.detail?.kind);
+    onChange();
+  });
+  window.addEventListener('storage', e => {
+    if (e.key === 'keepvocab_drive_dirty') onChange();
+  });
+  window.addEventListener('offline', renderConnectionState);
+  window.addEventListener('online', () => {
+    retryAt = 0;
+    if (!driveSync.getDriveStatus().isConnected) void resumeRememberedDriveConnection();
+    else void flushAutomaticDriveSync({ pullRemote: true });
+  });
+  window.addEventListener('pagehide', () => void flushAutomaticDriveSync());
   window.setInterval(scheduleAutomaticDriveSync, DRIVE_SYNC_MIN_INTERVAL_MS);
+  scheduleAutomaticDriveSync();
 }
 function pullRemoteProgress({ resumed = false } = {}) {
-  if (!canRunAutomaticDriveSync() || automaticSyncRunning || driveResumeRunning || !shouldPullFromDrive(lastAutomaticDriveSyncAt, Date.now(), { resumed })) return;
-  if (automaticSyncTimer) { window.clearTimeout(automaticSyncTimer); automaticSyncTimer = null; }
-  flushAutomaticDriveSync({ pullRemote: true });
+  if (!canRunAutomaticDriveSync() || automaticSyncRunning || driveResumeRunning || Date.now() < retryAt) return;
+  if (hasPendingDriveChanges() || shouldPullFromDrive(lastAutomaticDriveSyncAt, Date.now(), { resumed })) {
+    void flushAutomaticDriveSync({ pullRemote: true });
+  }
 }
 
 function waitForGoogleIdentity(timeoutMs = 6_000) {
@@ -332,26 +397,47 @@ function waitForGoogleIdentity(timeoutMs = 6_000) {
 }
 
 async function resumeRememberedDriveConnection() {
-  if (driveResumeRunning) return; renderConnectionState();
+  if (driveResumeRunning || automaticSyncRunning || !canRunAutomaticDriveSync() || Date.now() < retryAt) return;
+  renderConnectionState();
   const auth = driveSync.getDriveStatus(); if (!auth.remembered || auth.isConnected) return;
   driveResumeRunning = true; if ($('pill-syncing')) $('pill-syncing').style.display = 'inline-flex';
   try {
     if (!(await waitForGoogleIdentity())) return;
-    await driveSync.resumeGoogleDrive(); markDriveDirty(false); updateDashboardDerivedState(); queueSmartReminderRefresh();
-    syncedDriveRevision = driveChangeRevision; lastAutomaticDriveSyncAt = Date.now();
-  } catch (err) { console.warn('Drive background renewal is waiting for account confirmation or connectivity.', err); }
-  finally { driveResumeRunning = false; renderConnectionState(); }
+    const result = await driveSync.resumeGoogleDrive(); onDriveSynced(result);
+  } catch (err) { retryAt = Date.now() + (driveSync.isTransientNetworkError(err) ? 10_000 : DRIVE_SYNC_MIN_INTERVAL_MS); console.warn('Drive background renewal is waiting for account confirmation or connectivity.', err); }
+  finally { driveResumeRunning = false; renderConnectionState(); scheduleAutomaticDriveSync(); }
 }
 
 function renderConnectionState() {
-  const banner = $('keep-banner-card'), auth = driveSync.getDriveStatus(), active = Boolean(auth.autoBackupActive ?? (auth.isConnected || (auth.remembered && !auth.lastError)));
+  const banner = $('keep-banner-card'), auth = driveSync.getDriveStatus();
+  const active = auth.isConnected || auth.autoBackupActive, file = auth.backupFile;
+  const message = auth.lastError || (auth.pending && active
+    ? globalThis.navigator?.onLine === false ? 'Saved on this device. Backup resumes when online.' : 'Saved on this device · backup pending'
+    : auth.lastSynced ? `Last sync ${new Date(auth.lastSynced).toLocaleString()}` : active ? 'First backup pending' : 'Choose a backup location');
+  for (const node of document.querySelectorAll('[data-drive-detail]')) node.textContent = message;
+  $('drive-auth-modal').querySelector('[data-drive-detail]').hidden = !auth.remembered;
+  $('btn-close-modal').textContent = active ? 'Done' : 'Cancel';
+  $('file-backup-actions').hidden = Boolean(auth.remembered || !backupFileBridge());
+  $('drive-connection-name').textContent = file || auth.email || 'Google sign-in';
+  $('drive-sign-in-hint').textContent = file ? 'Your storage provider handles cloud upload. Open this same file on your other devices.'
+    : auth.remembered ? 'Monthly backups in My Drive' : backupFileBridge()
+      ? 'For approved accounts using monthly backups. New here? Use a backup file above.'
+      : 'Direct sign-in is limited to approved accounts. Use the Android or Mac app to choose a file in your own Drive.';
+  if ($('settings-drive-state')) {
+    $('settings-drive-state').textContent = auth.lastError ? 'Attention' : active ? 'Connected' : 'Off';
+    $('settings-drive-state').classList.toggle('connected', Boolean(active && !auth.lastError));
+  }
+  if ($('drive-account')) $('drive-account').textContent = file || auth.email || (active ? 'Connected Google account' : 'Not connected');
+  if ($('drive-title')) $('drive-title').textContent = auth.lastError ? 'Backup needs attention' : file ? 'File backup active' : active ? 'Drive backup active' : 'Keep your words safe';
+  if ($('settings-drive-action')) $('settings-drive-action').textContent = active ? 'Manage backup' : auth.remembered ? 'Reconnect Google Drive' : 'Connect Google Drive';
   banner.hidden = !auth.lastError; banner.className = `keep-banner ${active ? 'connected' : 'disconnected'}`;
   $('banner-icon-el').innerHTML = `<i class="fa-solid ${active ? 'fa-circle-check' : 'fa-cloud-arrow-up'}"></i>`;
-  $('banner-text-title').textContent = active ? 'Google Drive backup active' : auth.remembered ? 'Google Drive needs confirmation' : 'Google Drive backup is off';
-  $('banner-text-sub').textContent = active ? `${auth.email || 'Google account'} · “${auth.folderName}” · Auto-sync on · Last sync ${auth.lastSynced ? new Date(auth.lastSynced).toLocaleString() : 'pending'}.` : auth.lastError || 'Connect Drive to back up monthly vocabulary files and restore them after reinstalling.';
+  $('banner-text-title').textContent = auth.lastError ? 'Backup needs attention' : active ? 'Google Drive backup active' : auth.remembered ? 'Google Drive needs confirmation' : 'Google Drive backup is off';
+  $('banner-text-sub').textContent = message;
   $('pill-connected').style.display = active ? 'inline-flex' : 'none'; $('pill-offline').style.display = active ? 'none' : 'inline-flex'; $('pill-syncing').style.display = 'none';
   $('btn-open-drive-auth').innerHTML = active ? '<i class="fa-solid fa-gear"></i> Manage Sync' : `<i class="fa-brands fa-google-drive"></i> ${auth.remembered ? 'Reconnect Drive' : 'Connect Drive'}`;
-  if ($('btn-modal-oauth')) $('btn-modal-oauth').hidden = active; if ($('drive-connected-actions')) $('drive-connected-actions').hidden = !active;
+  $('btn-modal-oauth').hidden = Boolean(file || (active && !auth.lastError));
+  $('drive-connected-actions').hidden = !auth.remembered && !active;
   if ($('stat-last-sync')) $('stat-last-sync').textContent = auth.lastSynced ? new Date(auth.lastSynced).toLocaleString() : 'Not backed up';
   if ($('sync-time-label')) $('sync-time-label').textContent = active ? 'Drive active' : 'Drive off';
 }
@@ -393,8 +479,10 @@ function setupRemoteProgressRefresh() {
   const resumeOrPull = () => { const a = driveSync.getDriveStatus(); if (a.remembered && !a.isConnected) void resumeRememberedDriveConnection(); else pullRemoteProgress({ resumed: true }); };
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return resumeOrPull();
-    if (hasPendingDriveChanges() && canRunAutomaticDriveSync()) { if (automaticSyncTimer) { window.clearTimeout(automaticSyncTimer); automaticSyncTimer = null; } void flushAutomaticDriveSync(); }
+    void flushAutomaticDriveSync();
   });
+  document.addEventListener('pause', () => void flushAutomaticDriveSync());
+  document.addEventListener('resume', resumeOrPull);
   window.addEventListener('focus', resumeOrPull);
   window.setInterval(() => { if (!document.hidden) pullRemoteProgress(); }, DRIVE_SYNC_MIN_INTERVAL_MS);
   if (driveSync.getDriveStatus().isConnected) pullRemoteProgress({ resumed: true });

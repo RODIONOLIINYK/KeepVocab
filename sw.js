@@ -1,6 +1,6 @@
 // Service Worker for KeepVocab (Android, Quest VR & Windows offline support)
 
-const CACHE_NAME = 'keepvocab-v115014-quick-round';
+const CACHE_NAME = 'keepvocab-v115015-drive-challenges';
 const NATIVE_APP = new URL(self.location.href).searchParams.get('native') === '1';
 const ASSETS_TO_CACHE = [
   './',
@@ -14,6 +14,7 @@ const ASSETS_TO_CACHE = [
   './js/utils/mobileViewport.js',
   './js/components/AddWordModal.js',
   './js/services/driveSync.js',
+  './js/services/backupFile.js',
   './js/services/translationSettings.js',
   './js/services/libraryTranslations.js',
   './js/services/wordEntry.js',
@@ -61,6 +62,7 @@ const ASSETS_TO_CACHE = [
   './js/services/dailySession.js',
   './js/services/sentenceBuilder.js',
   './js/services/learningStats.js',
+  './js/services/challenges.js',
   './js/services/studyActivity.js',
   './js/services/appUpdates.js',
   './js/services/version.js',
