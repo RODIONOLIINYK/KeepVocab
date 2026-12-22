@@ -59,11 +59,11 @@ public class BackupFilePlugin extends Plugin {
                 byte[] data = read(file);
                 String version = Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(data), Base64.NO_WRAP);
                 if (action.equals("read")) {
-                    result.put("text", new String(data, StandardCharsets.UTF_8));
+                    if (!version.equals(call.getString("version"))) result.put("text", new String(data, StandardCharsets.UTF_8));
                     result.put("version", version);
                 } else if (action.equals("write")) {
                     if (!version.equals(call.getString("version"))) result.put("conflict", true);
-                    else write(file, call.getString("text", ""));
+                    else result.put("version", write(file, call.getString("text", "")));
                 } else throw new IOException("Unknown backup request.");
                 call.resolve(result);
             } catch (Exception error) { call.reject("Cannot sync the backup file. Check Drive access and available space.", error); }
@@ -121,12 +121,13 @@ public class BackupFilePlugin extends Plugin {
         }
     }
 
-    private void write(Uri file, String text) throws Exception {
+    private String write(Uri file, String text) throws Exception {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > LIMIT || !text.startsWith("{\"format\":\"KeepVocab/1\",")) throw new IOException("Invalid backup.");
         try (OutputStream out = getContext().getContentResolver().openOutputStream(file, "wt")) {
             if (out == null) throw new IOException("File unavailable.");
             out.write(bytes);
         }
+        return Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes), Base64.NO_WRAP);
     }
 }

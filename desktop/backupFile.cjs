@@ -4,11 +4,12 @@ const path = require('node:path');
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const limit = 32 * 1024 * 1024;
-async function snapshot(file) {
+async function snapshot(file, knownVersion) {
   const info = await lstat(file);
   if (!info.isFile() || info.size > limit) throw new Error('Choose a regular KeepVocab backup up to 32 MB.');
   const data = await readFile(file);
-  return { text: data.toString('utf8'), version: digest(data) };
+  const version = digest(data);
+  return version === knownVersion ? { version } : { text: data.toString('utf8'), version };
 }
 
 // Paths come only from the native chooser. The renderer never supplies a path.
@@ -31,15 +32,15 @@ async function backupFileOperation(dialog, directory, { action, text, version })
     return { name: path.basename(file) };
   }
   const file = JSON.parse(await readFile(selection, 'utf8'));
-  if (action === 'read') return snapshot(file);
+  if (action === 'read') return snapshot(file, version);
   if (action !== 'write' || JSON.parse(text)?.format !== 'KeepVocab/1') throw new Error('Invalid backup request.');
   if (Buffer.byteLength(text) > limit) throw new Error('Backup exceeds 32 MB.');
   const tmp = path.join(path.dirname(file), `.keepvocab-${randomUUID()}.tmp`);
   try {
     await writeFile(tmp, text, { flag: 'wx', mode: 0o600 });
-    if ((await snapshot(file)).version !== version) return { conflict: true };
+    if ((await snapshot(file, version)).version !== version) return { conflict: true };
     await rename(tmp, file);
-    return {};
+    return { version: digest(text) };
   } finally { await rm(tmp, { force: true }); }
 }
 

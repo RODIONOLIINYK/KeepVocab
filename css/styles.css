@@ -948,7 +948,7 @@ body :is(button, summary, .nav-link-item) { touch-action: manipulation; -webkit-
 }
 @media (max-width: 560px) {
   .practice-exit.status-pill { width: 44px; min-height: 44px; justify-content: center; padding: 0; } .practice-exit-label { display: none; } .practice-topline > span { white-space: normal; text-wrap: balance; } .practice-topline > strong { max-width: 8ch; white-space: normal; text-align: right; }
-  .practice-answer-tray [data-practice-continue] { scroll-margin-block-end: calc(84px + env(safe-area-inset-bottom)); } .practice-answer-tray .inline-actions { flex-wrap: wrap; } .practice-answer-tray .inline-actions > .btn-green-solid { flex: 1 1 auto; }
+  .practice-answer-tray [data-practice-continue] { scroll-margin-block-end: calc(84px + env(safe-area-inset-bottom)); }
 }
 @media (max-width: 540px) {
   .library-view .library-grid { columns: 1; } .library-view .library-word-image { max-height: 220px; }
@@ -1019,34 +1019,22 @@ body :is(button, summary, .nav-link-item) { touch-action: manipulation; -webkit-
   .study-plan summary i:first-child { display: none; }
 }
 
-.daily-challenge .challenge-heading, .challenge-week {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap;
-}
-.challenge-heading h2 { font: 700 1.15rem/1.25 var(--font-heading); }
-.challenge-heading strong { font-size: .85rem; color: var(--primary-green-hover); }
-.today-view .challenge-heading .text-action { min-height: 44px; margin-block: -8px; font-size: .88rem; }
-.daily-challenge ul { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.daily-challenge li {
-  display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 12px;
-  background: #eff6fb; color: #29516a; font-size: .86rem; font-weight: 600;
-}
-.daily-challenge li i { font-size: 1.05rem; width: 1.2em; text-align: center; }
-.daily-challenge li strong { margin-left: auto; font-variant-numeric: tabular-nums; }
-.daily-challenge .earned { background: var(--primary-green-light); color: var(--duo-green-dark); }
-.challenge-week { font-size: .8rem; font-weight: 550; color: var(--text-muted); }
-.challenge-week b { display: inline-block; padding: 4px 9px; margin-right: 4px; border-radius: 20px; }
-.badge-bronze { color: #843e18; background: #ffe2cb; }
-.badge-silver { color: #405369; background: #e4ebf4; }
-.badge-gold { color: #745000; background: #ffec9e; }
-@media (max-width: 800px) {
-  .daily-challenge ul { grid-template-columns: 1fr; gap: 6px; }
-  .daily-challenge li { padding: 9px 12px; }
-}
-
 #drive-auth-modal [hidden] { display: none !important; }
 #drive-auth-modal .drive-modal-card { overflow-wrap: anywhere; }
 #drive-auth-modal .drive-modal-card p { line-height: 1.5; margin-top: 8px; }
 #drive-auth-modal button { min-height: 44px; }
 .today-title-actions { display: flex; align-items: center; gap: 8px; }
-.today-title-actions .backup-launch { display: inline-flex; align-items: center; gap: 6px; color: var(--primary-green-hover); }
-@media (max-width: 420px) { .today-title-actions .backup-launch span { display: none; } }
+.today-title-actions .backup-launch { color: var(--primary-green-hover); }
+
+.practice-answer-tray { min-width: 0; overflow-wrap: anywhere; }
+.practice-answer-tray .answer-feedback-card.incorrect .answer-feedback-icon {
+  color: var(--tray-status); background: var(--bg-card); border-radius: 50%;
+}
+.practice-answer-tray button:focus-visible { outline-width: 2px; outline-offset: 2px; }
+.answer-actions { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; }
+.answer-actions #practice-hear-answer { display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-height: 46px; }
+@media (max-width: 540px) {
+  .answer-actions #practice-hear-answer { width: 46px; min-width: 46px; padding: 0; }
+  .answer-actions #practice-hear-answer span { display: none; }
+  .answer-actions .btn-green-solid { min-width: 0; padding-inline: 8px; }
+}

@@ -16,7 +16,7 @@ import { setupMobileViewport } from './utils/mobileViewport.js';
 import { backfillLibraryTranslations } from './services/libraryTranslations.js?v=18908';
 import { renderLibraryView } from './components/LibraryView.js?v=18908';
 import { renderStatsView } from './components/StatsView.js?v=18913';
-import { renderSpellingMode, renderChooseWordMode, renderRecallChallenge, renderQuickRound } from './components/PracticeModes.js?v=18915';
+import { renderSpellingMode, renderChooseWordMode, renderQuickRound } from './components/PracticeModes.js?v=18915';
 import { renderVisualMatchMode } from './components/VisualMatchMode.js?v=18915';
 import { renderMatchSprintMode, teardownMatchSprintMode } from './components/MatchSprintMode.js?v=18908';
 import { renderSpeakingMode, teardownSpeakingMode } from './components/SpeakingMode.js?v=18908';
@@ -32,8 +32,8 @@ import { renderUseItMode, teardownUseItMode } from './components/UseItMode.js?v=
 import { renderSettingsView, requestImageModelDownload } from './components/SettingsView.js?v=18915';
 
 const $ = id => document.getElementById(id);
-const IMMERSIVE = ['recall', 'quick', 'review', 'spelling', 'choose', 'visual', 'match', 'flashcards', 'context', 'sentence', 'useit', 'library', 'stats', 'settings'];
-const VIEWS = { recall: renderRecallChallenge, quick: renderQuickRound, review: renderDailySessionMode, library: renderLibraryView, stats: renderStatsView, spelling: renderSpellingMode, choose: renderChooseWordMode, visual: renderVisualMatchMode, match: renderMatchSprintMode, flashcards: renderFlashcardsMode, context: renderContextQuizMode, sentence: renderSentenceBuilderMode, useit: renderUseItMode, speaking: renderSpeakingMode, settings: renderSettingsView };
+const IMMERSIVE = ['quick', 'review', 'spelling', 'choose', 'visual', 'match', 'flashcards', 'context', 'sentence', 'useit', 'library', 'stats', 'settings'];
+const VIEWS = { quick: renderQuickRound, review: renderDailySessionMode, library: renderLibraryView, stats: renderStatsView, spelling: renderSpellingMode, choose: renderChooseWordMode, visual: renderVisualMatchMode, match: renderMatchSprintMode, flashcards: renderFlashcardsMode, context: renderContextQuizMode, sentence: renderSentenceBuilderMode, useit: renderUseItMode, speaking: renderSpeakingMode, settings: renderSettingsView };
 const TEARDOWNS = { match: teardownMatchSprintMode, speaking: teardownSpeakingMode, useit: teardownUseItMode, review: teardownDailySessionMode };
 
 for (const w of driveSync.getWords()) {
@@ -250,7 +250,7 @@ function navigateTo(viewName) {
   document.body.classList.toggle('dashboard-view', viewName === 'dashboard');
   document.body.classList.toggle('immersive-view', IMMERSIVE.includes(viewName));
   if ($('active-month-label')) $('active-month-label').textContent = driveSync.getActiveNotebook().replace(/ Vocabulary$/, '');
-  document.querySelectorAll('.nav-link-item').forEach(l => { const a = l.getAttribute('data-view') === (['quick', 'recall'].includes(viewName) ? 'review' : viewName); l.classList.toggle('active', a); a ? l.setAttribute('aria-current', 'page') : l.removeAttribute('aria-current'); });
+  document.querySelectorAll('.nav-link-item').forEach(l => { const a = l.getAttribute('data-view') === (viewName === 'quick' ? 'review' : viewName); l.classList.toggle('active', a); a ? l.setAttribute('aria-current', 'page') : l.removeAttribute('aria-current'); });
   const container = $('view-container'); if (!container) return;
   if (VIEWS[viewName]) { VIEWS[viewName](container, navigateTo); if (viewName === 'settings') renderConnectionState(); } else { renderDashboardView(container, navigateTo); updateDashboardDerivedState(); }
   window.scrollTo({ top: 0, left: 0, behavior: 'auto' }); container.classList.remove('view-enter');
@@ -321,6 +321,11 @@ function onDriveSynced(result) {
   }
   lastAutomaticDriveSyncAt = Date.now();
   retryAt = 0;
+  if (result?.unchanged) {
+    renderConnectionState();
+    scheduleAutomaticDriveSync();
+    return;
+  }
   updateDashboardDerivedState();
   queueSmartReminderRefresh();
   scheduleAutomaticDriveSync();
@@ -335,7 +340,7 @@ async function runDriveSync() {
   } catch (error) {
     if (error.code === 'DRIVE_AUTH_CANCELLED') throw error;
     const auth = driveSync.getDriveStatus(), transient = !auth.backupFile && driveSync.isTransientNetworkError(error) && !driveSync.isInteractiveAuthError(error);
-    retryAt = Date.now() + (transient ? 10_000 : DRIVE_SYNC_MIN_INTERVAL_MS);
+    retryAt = Date.now() + (transient ? 10_000 : 60_000);
     driveSync.setDriveStatus({ isConnected: auth.isConnected, remembered: auth.remembered, lastError: transient ? null : error.message });
     renderConnectionState();
     throw error;
@@ -351,7 +356,7 @@ function scheduleAutomaticDriveSync() {
   if (!canRunAutomaticDriveSync() || !hasPendingDriveChanges() || automaticSyncRunning || driveResumeRunning) return;
   const now = Date.now();
   // New words preempt the practice throttle. Coalesce the notebook and feedback writes from the same save.
-  const delay = retryAt > now ? retryAt - now : driveSync.pendingRevision.startsWith('add:') ? 250 : backgroundSyncDelay(lastAutomaticDriveSyncAt, now);
+  const delay = retryAt > now ? retryAt - now : driveSync.pendingRevision.startsWith('add:') ? 50 : backgroundSyncDelay(lastAutomaticDriveSyncAt, now);
   if (automaticSyncTimer && timerDueAt <= now + delay) return;
   cancelDriveTimer();
   timerDueAt = now + delay;
@@ -404,7 +409,7 @@ async function resumeRememberedDriveConnection() {
   try {
     if (!(await waitForGoogleIdentity())) return;
     const result = await driveSync.resumeGoogleDrive(); onDriveSynced(result);
-  } catch (err) { retryAt = Date.now() + (driveSync.isTransientNetworkError(err) ? 10_000 : DRIVE_SYNC_MIN_INTERVAL_MS); console.warn('Drive background renewal is waiting for account confirmation or connectivity.', err); }
+  } catch (err) { retryAt = Date.now() + (driveSync.isTransientNetworkError(err) ? 10_000 : 60_000); console.warn('Drive background renewal is waiting for account confirmation or connectivity.', err); }
   finally { driveResumeRunning = false; renderConnectionState(); scheduleAutomaticDriveSync(); }
 }
 
@@ -484,6 +489,14 @@ function setupRemoteProgressRefresh() {
   document.addEventListener('pause', () => void flushAutomaticDriveSync());
   document.addEventListener('resume', resumeOrPull);
   window.addEventListener('focus', resumeOrPull);
-  window.setInterval(() => { if (!document.hidden) pullRemoteProgress(); }, DRIVE_SYNC_MIN_INTERVAL_MS);
+  // A fixed interval can miss the next refresh by the duration of a request
+  // and wait a whole extra cycle. Wake for the remaining time instead.
+  function checkRemote() {
+    if (!document.hidden) pullRemoteProgress();
+    const elapsed = Math.max(0, Date.now() - lastAutomaticDriveSyncAt);
+    const delay = elapsed >= DRIVE_SYNC_MIN_INTERVAL_MS ? DRIVE_SYNC_MIN_INTERVAL_MS : DRIVE_SYNC_MIN_INTERVAL_MS - elapsed;
+    window.setTimeout(checkRemote, Math.max(250, delay));
+  }
+  window.setTimeout(checkRemote, DRIVE_SYNC_MIN_INTERVAL_MS);
   if (driveSync.getDriveStatus().isConnected) pullRemoteProgress({ resumed: true });
 }

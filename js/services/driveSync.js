@@ -8,7 +8,6 @@ import { getGeminiBackupRecord, restoreGeminiBackupRecord, sanitizeGeminiBackupR
 import { getImageProviderBackupRecord, restoreImageProviderBackupRecord, sanitizeImageProviderBackupRecord } from './imageSearch.js?v=18908';
 import { activityByDevice, aggregateActivity, autoApplyStreakFreezes, bankedStreakFreezes, currentStudyStats, isStreakMilestone, longestStreakFromActivity, mergeActivityByDevice, mergeStreakTargets, targetsForToday, normalizedActivity, normalizedDateList, shouldAwardStreakFreeze, streakFromActivity } from './studyActivity.js';
 import { backupFileBridge, emptyBackup, readBackupFile } from './backupFile.js';
-import { mergeChallenges } from './challenges.js';
 import { localDateKey } from '../utils/dates.js';
 import { safeImageUrl, safeImageSourceUrl } from '../utils/imageUrls.js';
 import { getCourseDefinition, isCourseId } from '../data/courses.js';
@@ -17,9 +16,9 @@ import { normalizeWordPracticeStats } from './wordSelection.js?v=18908';
 import { areSensesNearDuplicate, normalizeMeaningSupport, normalizeGroupedSenses, originalSenses, sourceDefinitionFingerprint } from './learningDefinitions.js?v=18908';
 
 export const GOOGLE_WEB_CLIENT_ID = '23308644025-div17rqsfbtgihgf7saoaobcjs4n9h5h.apps.googleusercontent.com';
-export const DRIVE_SYNC_MIN_INTERVAL_MS = 60_000, DRIVE_SYNC_DEBOUNCE_MS = 1_500, DRIVE_REMOTE_REFRESH_MS = 60_000;
+export const DRIVE_SYNC_MIN_INTERVAL_MS = 12_000, DRIVE_SYNC_DEBOUNCE_MS = 300, DRIVE_REMOTE_REFRESH_MS = 12_000;
 export const backgroundSyncDelay = (lastSyncAt, now = Date.now()) => Math.max(DRIVE_SYNC_DEBOUNCE_MS, DRIVE_SYNC_MIN_INTERVAL_MS - Math.max(0, Number(now) - Number(lastSyncAt || 0)));
-export const shouldPullFromDrive = (lastSyncAt, now = Date.now(), { resumed = false } = {}) => Math.max(0, Number(now) - Number(lastSyncAt || 0)) >= (resumed ? 10_000 : DRIVE_REMOTE_REFRESH_MS);
+export const shouldPullFromDrive = (lastSyncAt, now = Date.now(), { resumed = false } = {}) => Math.max(0, Number(now) - Number(lastSyncAt || 0)) >= (resumed ? 2_000 : DRIVE_REMOTE_REFRESH_MS);
 
 const KEYS = { dirty: 'keepvocab_drive_dirty', words: 'keepvocab_words_db', notebooks: 'keepvocab_notebooks_db', settings: 'keepvocab_settings', auth: 'keepvocab_drive_auth', token: 'keepvocab_drive_token', tombstones: 'keepvocab_drive_tombstones', deviceId: 'keepvocab_device_id' };
 const DRIVE_API = 'https://www.googleapis.com/drive/v3', DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
@@ -156,8 +155,8 @@ function mergeCourseProfiles(localSettings = {}, remoteSettings = {}) {
     if (Object.hasOwn(win, k)) practicePrefs[k] = win[k];
     practicePrefs.practicePreferenceUpdatedAt[k] = rTs > lTs ? rt[k] : lt[k];
   }
-  const ls = lp.learningStats || {}, rs = rp.learningStats || {}, { dailyQuests: _, ...bs } = base.learningStats || {};
-  const learningStats = { ...bs, challengeByDevice: mergeChallenges(ls.challengeByDevice, rs.challengeByDevice), ...Object.fromEntries(STAT_MAX_KEYS.map(k => [k, Math.max(Number(ls[k]) || 0, Number(rs[k]) || 0)])) };
+  const ls = lp.learningStats || {}, rs = rp.learningStats || {}, { dailyQuests: _, challengeByDevice: _retired, ...bs } = base.learningStats || {};
+  const learningStats = { ...bs, ...Object.fromEntries(STAT_MAX_KEYS.map(k => [k, Math.max(Number(ls[k]) || 0, Number(rs[k]) || 0)])) };
   const byDay = new Map();
   for (const raw of concatArr(lp.reviewStartMoments, rp.reviewStartMoments)) {
     const d = new Date(raw); if (!Number.isNaN(d.getTime())) { const k = localDateKey(d); if (!byDay.has(k) || d < byDay.get(k)) byDay.set(k, d); }
@@ -539,6 +538,9 @@ export class DriveSyncService {
   }
   listBackupFiles(folderId) { return this.listFiles(`'${folderId}' in parents and trashed=false and appProperties has { key='${BACKUP_PROP}' and value='data' }`); }
   resetDriveCache() {
+    this.checkpoint = null;
+    this.fileSnapshot = null;
+    this.remoteVersions = new Map();
     this.driveCache = new Map();
     this.driveEtags = new Map();
     this.cacheSize = 0;
@@ -591,21 +593,26 @@ export class DriveSyncService {
   }
   async createJsonFile(folderId, name, kind, payload, monthYear = '', properties = {}) {
     const b = `keepvocab_${Date.now()}_${Math.random().toString(36).slice(2)}`, meta = { name, mimeType: 'application/json', parents: [folderId], appProperties: { [BACKUP_PROP]: 'data', kind, schemaVersion: String(SCHEMA_VERSION), ...(monthYear ? { monthYear } : {}), ...properties } };
-    const body = [`--${b}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(meta), `--${b}`, 'Content-Type: application/json', '', JSON.stringify(withoutDriveCredentials(payload)), `--${b}--`, ''].join('\r\n');
+    const clean = withoutDriveCredentials(payload);
+    const body = [`--${b}`, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(meta), `--${b}`, 'Content-Type: application/json', '', JSON.stringify(clean), `--${b}--`, ''].join('\r\n');
     const gen = this.googleAuthGeneration;
-    const created = await (await this.authorizedFetch(`${DRIVE_UPLOAD}/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime,version,appProperties,parents`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${b}` }, body })).json();
+    const response = await this.authorizedFetch(`${DRIVE_UPLOAD}/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime,version,appProperties,parents`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${b}` }, body });
+    const created = await response.json();
     this.assertGoogleAuthGeneration(gen);
-    this.cacheFile(created, withoutDriveCredentials(payload));
+    this.remoteVersions.set(created.id, created.version);
+    this.cacheFile(created, clean, response.headers?.get('ETag'));
     return created;
   }
   async updateJsonFile(fileId, payload, { ifMatch } = {}) {
     const gen = this.googleAuthGeneration, tag = this.driveEtags.get(fileId);
     if (!ifMatch && tag && !/^W\//i.test(tag)) ifMatch = tag;
-    const res = await this.authorizedFetch(`${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,modifiedTime,version`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(ifMatch ? { 'If-Match': ifMatch } : {}) }, body: JSON.stringify(withoutDriveCredentials(payload)) });
+    const clean = withoutDriveCredentials(payload);
+    const res = await this.authorizedFetch(`${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,modifiedTime,version`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(ifMatch ? { 'If-Match': ifMatch } : {}) }, body: JSON.stringify(clean) });
     this.credentialCleanupPayloads.delete(fileId);
     const updated = await res.json();
     this.assertGoogleAuthGeneration(gen);
-    this.cacheFile(updated, withoutDriveCredentials(payload), res.headers?.get('ETag'));
+    this.remoteVersions.set(fileId, updated.version);
+    this.cacheFile(updated, clean, res.headers?.get('ETag'));
     return updated;
   }
   async updateSettingsBackup(fileId, payload) {
@@ -650,7 +657,20 @@ export class DriveSyncService {
     if (new Set(cands.map(senseIdentity)).size !== cands.length) throw new Error('The selected meanings contain a duplicate definition.');
     const existing = this.getAllWords(), dup = cands.find(c => existing.some(w => senseIdentity(w) === senseIdentity(c)));
     if (dup) throw new Error(`That meaning of “${dup.word}” is already in ${notebook}. Choose a different meaning or edit the definition.`);
-    this.isFreshInstall = false; this.saveWords([...cands, ...existing], { silent: true }); this.emitChange('added'); this.refreshNotebooks(); return cands;
+    // Only our normalized append operation can extend a checkpoint. Edits, imports,
+    // other windows and reused IDs go through the normal conflict resolution path.
+    const base = this.checkpoint;
+    const append = base && base.words === this.storage.getItem(KEYS.words) &&
+      new Set(cands.map(w => w.id)).size === cands.length &&
+      cands.every(w => !base.ids.has(w.id) && reviewHistorySources(w).every(src => src.wordId === w.id));
+    this.isFreshInstall = false;
+    this.saveWords([...cands, ...existing], { silent: true });
+    if (append) {
+      for (const w of cands) base.ids.add(w.id);
+      base.words = this.storage.getItem(KEYS.words);
+      base.additions.push(...JSON.parse(JSON.stringify(cands)));
+    } else this.checkpoint = null;
+    this.emitChange('added'); this.refreshNotebooks(); return cands;
   }
 
   updateWord(wordId, patch = {}) {
@@ -818,7 +838,7 @@ export class DriveSyncService {
   }
 
   getActiveNotebook() { return this.getSettings().activeNotebook || getCurrentMonthNotebookTitle(); }
-  setActiveNotebook(nb) { if (!this.getNotebooks().some(n => n.name === nb)) throw new Error(`Notebook “${nb}” does not exist.`); this.updateSettings({ activeNotebook: nb }); return nb; }
+  setActiveNotebook(nb) { if (!this.getNotebooks().some(n => n.name === nb)) throw new Error(`Notebook “${nb}” does not exist.`); if (this.getSettings().activeNotebook !== nb) this.updateSettings({ activeNotebook: nb }); return nb; }
   exportDictionaryText(nb = null) { return this.getWords().filter(w => !nb || w.notebook === nb).map(w => `📌 [${w.word.toUpperCase()}]${w.phonetic ? ` (${w.phonetic})` : ''}\n• ${w.partOfSpeech}: ${w.definition}\n${w.example ? `• Example: ${w.example}\n` : ''}`).join('\n---\n'); }
 
   async syncGoogleDrive() {
@@ -838,19 +858,109 @@ export class DriveSyncService {
     return (this.syncPromise = sync);
   }
 
+  localSyncState() {
+    return {
+      words: this.storage.getItem(KEYS.words), tombs: this.storage.getItem(KEYS.tombstones),
+      settings: this.storage.getItem(KEYS.settings), day: localDateKey(),
+      providers: JSON.stringify([getGeminiBackupRecord(this.storage), getImageProviderBackupRecord(this.storage)]),
+      reviews: this.reviewHistory.queue, images: this.imageHistory.queue
+    };
+  }
+
+  driveVersion(folderId) {
+    const versions = [...this.remoteVersions];
+    return versions.every(([id, version]) => id && version) ? JSON.stringify([folderId, versions.sort()]) : null;
+  }
+
+  // Append only to unambiguous, already merged months. A missing or duplicate
+  // month, a deleted meaning or an unknown schema needs full reconciliation.
+  async syncAdditions(backend, monthlyFiles, additions, gen) {
+    const byMonth = new Map();
+    for (const word of additions) {
+      if (!byMonth.has(word.monthYear)) byMonth.set(word.monthYear, []);
+      byMonth.get(word.monthYear).push(word);
+    }
+    const targets = [];
+    for (const month of byMonth.keys()) {
+      const group = monthlyFiles.get(month);
+      if (group?.length !== 1) return null;
+      targets.push(group[0]);
+    }
+    if (!targets.length) return 0;
+    const payloads = await backend.readBackupFiles(targets, gen);
+    const ids = new Set(additions.map(w => w.id));
+    for (const file of targets) {
+      const data = payloads.get(file.id);
+      if (data?.schemaVersion !== SCHEMA_VERSION || data.monthYear !== file.appProperties.monthYear ||
+          !Array.isArray(data.words) || data.words.some(w => ids.has(w?.id)) ||
+          !Array.isArray(data.tombstones) || data.tombstones.some(t => ids.has(t?.id))) return null;
+    }
+    for (const file of targets) {
+      this.assertGoogleAuthGeneration(gen);
+      const data = payloads.get(file.id);
+      const words = sortById([...data.words, ...byMonth.get(data.monthYear)]);
+      await backend.updateJsonFile(file.id, { ...data, updatedAt: new Date().toISOString(), words });
+    }
+    return targets.length;
+  }
+
   async performDriveSync() {
-    const gen = this.googleAuthGeneration; this.credentialCleanupPayloads.clear(); this.driveEtags.clear();
-    const { backupFile } = this.getDriveStatus();
-    const backend = backupFile ? await readBackupFile(backupFileBridge(), withoutDriveCredentials) : this;
-    const folder = backupFile ? { id: null } : await this.findOrCreateBackupFolder();
+    const gen = this.googleAuthGeneration, revision = this.pendingRevision;
+    this.credentialCleanupPayloads.clear();
+    this.driveEtags.clear();
+    const { backupFile, folderId } = this.getDriveStatus();
+    const base = this.checkpoint, local = this.localSyncState();
+    this.checkpoint = null;
+    const canReuse = base && Object.keys(local).every(k => local[k] === base[k]);
+    const conditionalWrite = Boolean(backupFile && canReuse && base.additions.length && base.remote === this.fileSnapshot?.version);
+    const backend = backupFile ? await readBackupFile(backupFileBridge(), withoutDriveCredentials, this.fileSnapshot, { conditionalWrite }) : this;
+    // Validate the remembered folder while listing its contents. A moved or
+    // recreated folder always gets a new listing before we use any files.
+    const [folder, listing] = backupFile ? [{ id: null }, backend.listBackupFiles()] : await Promise.all([
+      this.findOrCreateBackupFolder(), folderId ? this.listBackupFiles(folderId) : null
+    ]);
     this.assertGoogleAuthGeneration(gen);
-    const files = await backend.listBackupFiles(folder.id);
+    const files = backupFile || (listing && folder.id === folderId) ? listing : await backend.listBackupFiles(folder.id);
+    this.assertGoogleAuthGeneration(gen);
+    this.remoteVersions = new Map(files.map(f => [f.id, f.version]));
+    const version = backupFile ? backend.version : this.driveVersion(folder.id);
+    let snapshot;
+    const commit = async () => {
+      this.assertGoogleAuthGeneration(gen);
+      snapshot = await backend.commit();
+      this.assertGoogleAuthGeneration(gen);
+      this.fileSnapshot = snapshot?.version ? snapshot : null;
+    };
+    const finish = (counts, ids, stable) => {
+      this.assertGoogleAuthGeneration(gen);
+      const remote = backupFile ? snapshot?.version : this.driveVersion(folder.id);
+      if (stable && remote && revision === this.pendingRevision && !this.reviewHistory.error &&
+          !this.imageHistory.error && !this.credentialCleanupPayloads.size) {
+        this.checkpoint = { ...this.localSyncState(), remote, ids, additions: [], months: counts.months, totalWords: counts.totalWords };
+      }
+      const lastSynced = new Date().toISOString();
+      this.setDriveStatus({ isConnected: true, folderId: folder.id, lastSynced, lastError: null });
+      this.isFreshInstall = false;
+      return { folderId: folder.id, folderName: backupFile || BACKUP_FOLDER, ...counts, lastSynced };
+    };
     const monthlyFiles = new Map(), reviewFiles = [], imageFiles = [], settingsFiles = [];
     for (const f of files) {
       const k = f.appProperties?.kind;
       if (k === 'month' && f.appProperties?.monthYear) (monthlyFiles.get(f.appProperties.monthYear) || monthlyFiles.set(f.appProperties.monthYear, []).get(f.appProperties.monthYear)).push(f);
       else if (k === 'reviews') reviewFiles.push(f); else if (k === 'image-feedback-v2') imageFiles.push(f); else if (k === 'settings') settingsFiles.push(f);
     }
+    // Reuse a completed merge only after checking the actual remote versions,
+    // exact local records and both history queues. Never guess from timestamps.
+    if (canReuse && version && base.remote === version) {
+      const updatedFiles = await this.syncAdditions(backend, monthlyFiles, base.additions, gen);
+      if (updatedFiles !== null) {
+        if (backupFile) await commit();
+        const stable = Object.entries(this.localSyncState()).every(([k, value]) => value === local[k]);
+        return finish({ months: base.months, totalWords: base.totalWords + base.additions.length,
+          restoredWords: 0, createdFiles: 0, updatedFiles, unchanged: !updatedFiles }, base.ids, stable);
+      }
+    }
+    if (conditionalWrite) throw Object.assign(new Error('Recheck the backup before merging.'), { status: 412 });
     const settingsFile = settingsFiles.sort((a, b) => (Date.parse(b.modifiedTime) || 0) - (Date.parse(a.modifiedTime) || 0))[0] || null;
     const payloads = await backend.readBackupFiles([...monthlyFiles.values()].flat().concat(settingsFiles, reviewFiles, imageFiles), gen);
     const remoteByMonth = new Map(), reviewPayloads = [], imagePayloads = [];
@@ -862,6 +972,7 @@ export class DriveSyncService {
       const cached = this.driveCache.get(file.id);
       if (cached && !this.reviewHistory.error) cached.imported = true;
     }
+    const reviewQueue = this.reviewHistory.queue;
     const localReviewEvents = await this.getReviewEvents();
     for (const f of imageFiles) {
       const p = payloads.get(f.id); if (p?.formatVersion !== 2 || !Array.isArray(p.records)) continue;
@@ -872,7 +983,8 @@ export class DriveSyncService {
       await this.imageHistory.merge(p.records.map(r => ({ ...r, deviceId: r.deviceId || f.appProperties?.deviceId || '' })), p.resetAt);
       if (cached) cached.imported = true;
     }
-    const localWords = this.getAllWords(), localTombs = this.getTombstones();
+    const wordSnapshot = this.storage.getItem(KEYS.words), tombSnapshot = this.storage.getItem(KEYS.tombstones);
+    const localWords = arrOf(safeJson(wordSnapshot, [])), localTombs = arrOf(safeJson(tombSnapshot, []));
     const allMonths = new Set([...localWords.map(w => w.monthYear), ...localTombs.map(t => t.monthYear), ...remoteByMonth.keys()].filter(Boolean));
     const finalWords = [], finalTombstones = [], isOwn = e => !e.deviceId || e.deviceId === this.deviceId, isOwnFile = ({ file }) => file.appProperties?.deviceId === this.deviceId;
     let createdFiles = 0, updatedFiles = 0, restoredWords = 0;
@@ -883,25 +995,44 @@ export class DriveSyncService {
       else if (result === 'updated') updatedFiles++;
     };
 
+    const monthlyUploads = [];
     for (const my of allMonths) {
       const wordMap = new Map(), tombMap = new Map(), remotes = remoteByMonth.get(my) || [];
       for (const w of localWords.filter(w => w.monthYear === my).map(w => normalizeStoredWord(w, my, w.source || 'local')).filter(Boolean)) wordMap.set(w.id, w);
       for (const t of localTombs.filter(t => t.monthYear === my).map(t => normalizeTombstone(t, my)).filter(Boolean)) tombMap.set(t.id, t);
+      const primaryWords = [], primaryTombs = [];
       for (const { payload } of remotes) {
         if (![1, SCHEMA_VERSION].includes(Number(payload?.schemaVersion)) || payload?.monthYear !== my) continue;
         for (const cand of arrOf(payload.words)) {
           const w = normalizeStoredWord(cand, my, 'drive');
           if (!w) { const rm = normalizeTombstone({ ...cand, deletedAt: new Date().toISOString() }, my); if (rm) tombMap.set(rm.id, rm); continue; }
+          if (payload === remotes[0].payload) primaryWords.push(w);
           const ex = wordMap.get(w.id); if (!ex) restoredWords += 1; wordMap.set(w.id, ex ? mergeStoredWord(ex, w) : w);
         }
-        for (const cand of arrOf(payload.tombstones)) { const t = normalizeTombstone(cand, my); if (t) tombMap.set(t.id, mergeTombstone(tombMap.get(t.id), t)); }
+        for (const cand of arrOf(payload.tombstones)) {
+          const t = normalizeTombstone(cand, my);
+          if (!t) continue;
+          if (payload === remotes[0].payload) primaryTombs.push(t);
+          tombMap.set(t.id, mergeTombstone(tombMap.get(t.id), t));
+        }
       }
       reconcileMergedMeanings(wordMap, tombMap);
-      for (const [id, w] of wordMap) if (!wordIsDeleted(w, tombMap.get(id))) finalWords.push(w);
-      finalTombstones.push(...tombMap.values());
-      const mw = finalWords.filter(w => w.monthYear === my), mt = finalTombstones.filter(t => t.monthYear === my), primary = remotes[0];
-      const changed = !primary || dataSig(mw, mt) !== dataSig(arrOf(primary.payload.words).map(w => normalizeStoredWord(w, my, 'drive')).filter(Boolean), arrOf(primary.payload.tombstones).map(t => normalizeTombstone(t, my)).filter(Boolean));
-      await trackUpsert(primary?.file.id, changed, `Dictionary ${my}.json`, 'month', { schemaVersion: SCHEMA_VERSION, app: 'KeepVocab', monthYear: my, updatedAt: new Date().toISOString(), words: sortById(mw), tombstones: sortById(mt) }, my);
+      const mw = [...wordMap.values()].filter(w => !wordIsDeleted(w, tombMap.get(w.id)));
+      const mt = [...tombMap.values()], primary = remotes[0];
+      finalWords.push(...mw);
+      finalTombstones.push(...mt);
+      if (!primary || dataSig(mw, mt) !== dataSig(primaryWords, primaryTombs)) {
+        monthlyUploads.push(() => trackUpsert(primary?.file.id, true, `Dictionary ${my}.json`, 'month', {
+          schemaVersion: SCHEMA_VERSION, app: 'KeepVocab', monthYear: my,
+          updatedAt: new Date().toISOString(), words: sortById(mw), tombstones: sortById(mt)
+        }, my));
+      }
+    }
+    // Independent months can upload together. Drain each batch before a conflict retry.
+    for (let i = 0; i < monthlyUploads.length; i += 4) {
+      const results = await Promise.allSettled(monthlyUploads.slice(i, i + 4).map(upload => upload()));
+      const failed = results.find(r => r.status === 'rejected');
+      if (failed) throw failed.reason;
     }
 
     this.assertGoogleAuthGeneration(gen);
@@ -922,6 +1053,7 @@ export class DriveSyncService {
     const ownRevFiles = reviewPayloads.filter(isOwnFile), ownEvents = mergeReviewEvents(localReviewEvents.filter(isOwn), ...ownRevFiles.map(i => i.payload.events));
     if (ownEvents.length) await trackUpsert(ownRevFiles[0]?.file.id, !ownRevFiles.length || JSON.stringify(mergeReviewEvents(ownRevFiles[0].payload.events)) !== JSON.stringify(ownEvents), `KeepVocab Reviews ${this.deviceId}.json`, 'reviews', { schemaVersion: SCHEMA_VERSION, app: 'KeepVocab', algorithm: 'FSRS-6', deviceId: this.deviceId, updatedAt: new Date().toISOString(), events: ownEvents }, '', { deviceId: this.deviceId });
     await this.archiveLegacyImageLearning(settings.imageLearning);
+    const imageQueue = this.imageHistory.queue;
     const ownImages = (await this.imageHistory.all()).filter(isOwn), ownImgFiles = imagePayloads.filter(isOwnFile);
     const parts = Math.max(Math.ceil(ownImages.length / IMAGE_HISTORY_CHUNK), ownImgFiles.length, this.imageHistory.resetAt ? 1 : 0);
     for (let part = 0; part < parts; part++) {
@@ -932,20 +1064,25 @@ export class DriveSyncService {
     this.assertGoogleAuthGeneration(gen);
     for (const [fileId, { payload }] of this.credentialCleanupPayloads) if (await this.updateSettingsBackup(fileId, payload)) updatedFiles += 1;
 
-    if (backupFile) {
-      this.assertGoogleAuthGeneration(gen);
-      await backend.commit();
-    }
+    if (backupFile) await commit();
 
     // No awaits between this final local snapshot and persistence.
     const byWord = indexReviewEvents(await this.getReviewEvents());
+    const latestLocal = this.localSyncState();
+    const stable = wordSnapshot === latestLocal.words && tombSnapshot === latestLocal.tombs &&
+      reviewQueue === latestLocal.reviews && imageQueue === latestLocal.images &&
+      ['words', 'tombs', 'day', 'settings', 'providers'].every(k => latestLocal[k] === local[k]);
     settings = mergeDriveSettings(this.getSettings(), settings, { freshInstall: this.isFreshInstall });
     const mergedWords = new Map(finalWords.map(w => [w.id, w])), tombstones = new Map(finalTombstones.map(t => [t.id, t]));
-    for (const latest of this.getAllWords()) mergedWords.set(latest.id, mergedWords.has(latest.id) ? mergeStoredWord(mergedWords.get(latest.id), latest) : latest);
-    for (const item of this.getTombstones()) tombstones.set(item.id, mergeTombstone(tombstones.get(item.id), item));
+    if (latestLocal.words !== wordSnapshot) {
+      for (const latest of this.getAllWords()) mergedWords.set(latest.id, mergedWords.has(latest.id) ? mergeStoredWord(mergedWords.get(latest.id), latest) : latest);
+    }
+    if (latestLocal.tombs !== tombSnapshot) {
+      for (const item of this.getTombstones()) tombstones.set(item.id, mergeTombstone(tombstones.get(item.id), item));
+    }
     reconcileMergedMeanings(mergedWords, tombstones);
     finalTombstones.splice(0, finalTombstones.length, ...tombstones.values());
-    finalWords.splice(0, finalWords.length, ...[...mergedWords.values()].filter(w => !wordIsDeleted(w, tombstones.get(w.id))).map(w => replayWordFsrsHistory(w, reviewEventsForWord(w, byWord), settings, { sourceFingerprint: sourceDefinitionFingerprint(w) })));
+    finalWords.splice(0, finalWords.length, ...[...mergedWords.values()].filter(w => !wordIsDeleted(w, tombstones.get(w.id))).map(w => byWord.size ? replayWordFsrsHistory(w, reviewEventsForWord(w, byWord), settings, { sourceFingerprint: sourceDefinitionFingerprint(w) }) : w));
     this.assertGoogleAuthGeneration(gen); this.suppressEvents = true;
     try {
       this.saveWords(finalWords, { silent: true });
@@ -955,9 +1092,10 @@ export class DriveSyncService {
       if (chosenImg && recTs(chosenImg) >= recTs(getImageProviderBackupRecord(this.storage))) restoreImageProviderBackupRecord(chosenImg, this.storage);
       this.refreshNotebooks();
     } finally { this.suppressEvents = false; }
-    const lastSynced = new Date().toISOString();
-    this.setDriveStatus({ isConnected: true, folderId: folder.id, lastSynced, lastError: null }); this.isFreshInstall = false;
-    return { folderId: folder.id, folderName: backupFile || BACKUP_FOLDER, months: allMonths.size, restoredWords, createdFiles, updatedFiles, totalWords: finalWords.length, lastSynced };
+    const ids = new Set([...mergedWords.keys(), ...tombstones.keys(), ...byWord.keys()]);
+    for (const w of finalWords) for (const src of reviewHistorySources(w)) ids.add(src.wordId);
+    for (const t of finalTombstones) for (const src of t.deletedSources || []) ids.add(src.wordId);
+    return finish({ months: allMonths.size, restoredWords, createdFiles, updatedFiles, totalWords: finalWords.length }, ids, stable);
   }
 }
 

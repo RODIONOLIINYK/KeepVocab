@@ -26,7 +26,7 @@ const DUE_REVIEW_COPY = [
   ['👀 Hi! It’s Sprig — time to practice', 'Your words are starting to fade. Two quick minutes right now locks them in before they slip away!'],
   ['⚡ Quick brain spark?', 'Your couch is cozy, but a fast vocab round feels way better. Jump in before those words go rusty!'],
   ['🌱 Your words won’t memorize themselves', 'Beat the forgetting curve right now — knock out a rapid practice round and walk away sharper.'],
-  ['💬 Sprig has a quick challenge for you', 'Fresh words are queued up and waiting. Give it a couple of minutes and watch them click!']
+  ['💬 Sprig has a quick review for you', 'Fresh words are queued up and waiting. Give it a couple of minutes and watch them click!']
 ];
 const KEEP_LEARNING_COPY = [
   ['🌱 Ready for a quick win?', 'Two focused minutes today keeps your English sharp tomorrow. Tap in and surprise yourself!'],

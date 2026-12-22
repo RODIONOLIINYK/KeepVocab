@@ -1,4 +1,3 @@
-import { dailyChallenge } from '../services/challenges.js';
 import { renderStreakWeekStrip } from './StreakCelebration.js?v=18917';
 import { ensureDailyStudyPlan, getActivePracticeWords, getScheduledPracticeWords } from '../services/wordSelection.js?v=18908';
 import { driveSync } from '../services/driveSync.js?v=18908';
@@ -67,25 +66,6 @@ export function dashboardWorkoutState(session, plan, hasWords) {
     : { heading: 'Start with one word', description: 'Save a word you want to remember. We’ll help you learn it, then bring it back at the right time.', action: 'Add your first word', state: 'empty' };
 }
 
-export function renderChallenge(settings) {
-  const { answered, correct, recalled, remaining, days, badge, next } = dailyChallenge(settings);
-  const tasks = [['fa-flag-checkered', 'Finish 3 exercises', answered, 3],
-    ['fa-bullseye', 'Get 2 right', correct, 2], ['fa-keyboard', 'Recall 1 without hints', recalled, 1]];
-  return `<section class="spec-card daily-challenge" aria-labelledby="challenge-heading">
-    <div class="challenge-heading">
-      <h2 id="challenge-heading">${remaining ? 'Daily challenge' : 'Daily challenge complete!'}</h2>
-      ${remaining ? '<button class="text-action" data-practice-view="recall">Practice recall <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>' : '<strong>See you tomorrow</strong>'}
-    </div>
-    <ul>${tasks.map(([icon, label, count, goal]) => `<li class="${count === goal ? 'earned' : ''}">
-      <i class="fa-solid ${count === goal ? 'fa-circle-check' : icon}" aria-hidden="true"></i>
-      <span>${label}</span><strong>${count}/${goal}</strong></li>`).join('')}</ul>
-    <div class="challenge-week">
-      <span>${badge ? `<b class="badge-${badge.toLowerCase()}">${badge}</b> ` : ''}${days}/7 days complete this week</span>
-      <span>${next}</span>
-    </div>
-  </section>`;
-}
-
 export function renderDashboardView(container, onNavigate) {
   clearTimeout(refreshTimer);
   const active = getActivePracticeWords(driveSync), practice = getScheduledPracticeWords(driveSync);
@@ -110,7 +90,7 @@ export function renderDashboardView(container, onNavigate) {
     <div class="content-title-row today-title-row">
       <div><span class="eyebrow"><i class="fa-solid fa-book-bookmark" aria-hidden="true"></i> ${notebook}</span><h1 id="today-heading">Today</h1></div>
       <div class="today-title-actions">
-      <button class="status-pill offline backup-launch" id="today-backup" aria-label="Google Drive backup"><i class="fa-brands fa-google-drive" aria-hidden="true"></i><span>Backup</span></button>
+      <button class="status-pill offline today-settings-button backup-launch" id="today-backup" aria-label="Google Drive backup"><i class="fa-brands fa-google-drive" aria-hidden="true"></i><span>Backup</span></button>
       <button class="status-pill offline today-settings-button" id="today-settings" aria-label="Settings"><i class="fa-solid fa-sliders" aria-hidden="true"></i><span>Settings</span></button></div>
     </div>
     <div class="today-focus${hasWords ? '' : ' is-empty'}">
@@ -140,7 +120,6 @@ export function renderDashboardView(container, onNavigate) {
         </div>
       </section>` : ''}
     </div>
-    ${hasWords ? renderChallenge(settings) : ''}
     ${hasWords ? `<details class="spec-card study-plan">
       <summary><i class="fa-solid fa-calendar-check" aria-hidden="true"></i><strong>Study plan</strong><span>${session.wordCount ? `${plural(session.wordCount)} ready now` : plan.waitingTodayCount ? `${plural(plan.waitingTodayCount)} later today` : 'No reviews due'}</span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary>
       <div class="daily-plan-overview">

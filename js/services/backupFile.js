@@ -14,9 +14,18 @@ export const emptyBackup = JSON.stringify({ format, files: [] });
 
 // Present the same logical monthly files and per-device histories as the Drive API.
 // This keeps deletion, review replay and preferences on a single merge path.
-export async function readBackupFile(operate, sanitize) {
+export async function readBackupFile(operate, sanitize, previous, { conditionalWrite = false } = {}) {
   if (!operate) throw new Error('Open the installed app to access your backup.');
-  const { text, version } = await operate({ action: 'read' });
+  // Native writes already re-read the document and compare its digest. Only
+  // a guaranteed write may defer validation to that check (one provider read).
+  if (conditionalWrite && previous?.version) return fileBackend(operate, sanitize, previous.version, new Map(previous.files), true);
+  const { text, version } = await operate({ action: 'read', version: previous?.version });
+  // Copy the index, not the payloads. Failed writes must never mutate the last good snapshot.
+  if (version && version === previous?.version) return fileBackend(operate, sanitize, version, new Map(previous.files));
+  return fileBackend(operate, sanitize, version, parseArchive(text, version, sanitize));
+}
+
+function parseArchive(text, version, sanitize) {
   let archive;
   try { archive = JSON.parse(text); } catch { /* reject malformed documents below */ }
   const invalid = () => Object.assign(new Error('Choose an existing KeepVocab.json backup file.'), { code: 'INVALID_BACKUP' });
@@ -40,26 +49,33 @@ export async function readBackupFile(operate, sanitize) {
         break;
       default: throw invalid();
     }
-    files.set(entry.id, { ...entry, payload: sanitize(data) });
+    files.set(entry.id, sanitize(entry));
   }
+  return files;
+}
+
+function fileBackend(operate, sanitize, version, files, conditionalWrite = false) {
   let changed = false;
   return {
+    version,
     listBackupFiles: () => [...files.values()],
     readBackupFiles: () => new Map([...files].map(([id, file]) => [id, file.payload])),
     createJsonFile(_folder, name, kind, payload, monthYear = '', props = {}) {
       const id = globalThis.crypto.randomUUID();
-      files.set(id, { id, name, appProperties: { kind, monthYear, ...props }, payload });
+      files.set(id, { id, name, appProperties: { kind, monthYear, ...props }, payload: sanitize(payload) });
       changed = true;
     },
     updateJsonFile(id, payload) {
-      files.get(id).payload = payload;
+      files.set(id, { ...files.get(id), payload: sanitize(payload) });
       changed = true;
     },
     async commit() {
-      if (!changed) return;
-      const text = JSON.stringify({ format, files: sanitize([...files.values()]) });
+      if (conditionalWrite && !changed) throw Object.assign(new Error('Recheck the backup before merging.'), { status: 412 });
+      if (!changed) return { version, files };
+      const text = JSON.stringify({ format, files: [...files.values()] });
       const result = await operate({ action: 'write', version, text });
       if (result?.conflict) throw Object.assign(new Error('Backup changed on another device. Sync again.'), { status: 412 });
+      return { version: result?.version, files };
     }
   };
 }
@@ -85,12 +101,16 @@ async function browserHandle(action, handle) {
   } finally { db.close(); }
 }
 
+async function browserDigest(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest)).join('.');
+}
+
 async function browserSnapshot(handle) {
   const file = await handle.getFile();
   if (file.size > 32 * 1024 * 1024) throw new Error('Choose a backup up to 32 MB.');
   const text = await file.text();
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return { text, version: Array.from(new Uint8Array(digest)).join('.') };
+  return { text, version: await browserDigest(text) };
 }
 
 async function browserBackup({ action, text, version }) {
@@ -125,5 +145,5 @@ async function browserBackup({ action, text, version }) {
     await stream.close();
   }
   if (choosing) await browserHandle('save', handle);
-  return { name: handle.name };
+  return action === 'write' ? { version: await browserDigest(text) } : { name: handle.name };
 }

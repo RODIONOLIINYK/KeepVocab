@@ -1,4 +1,3 @@
-import { creditChallenge } from './challenges.js';
 import { driveSync } from './driveSync.js?v=18908';
 import { localDateKey } from '../utils/dates.js';
 
@@ -10,7 +9,7 @@ export const completedExercisesToday = (settings = {}, now = new Date()) => (set
 
 export function normalizeLearningStats(settings = {}) {
   const c = settings.learningStats && typeof settings.learningStats === 'object' ? settings.learningStats : {};
-  return { version: 1, challengeByDevice: c.challengeByDevice || {}, ...Object.fromEntries(STAT_KEYS.map(k => [k, pos(c[k])])), lastSessionAt: String(c.lastSessionAt || ''), sessionHistory: Array.isArray(c.sessionHistory) ? c.sessionHistory.slice(-MAX_SESSION_HISTORY) : [] };
+  return { version: 1, ...Object.fromEntries(STAT_KEYS.map(k => [k, pos(c[k])])), lastSessionAt: String(c.lastSessionAt || ''), sessionHistory: Array.isArray(c.sessionHistory) ? c.sessionHistory.slice(-MAX_SESSION_HISTORY) : [] };
 }
 
 function updateStats(p, mutate, opts) {
@@ -23,7 +22,6 @@ export function recordLearningExercise(result, p = driveSync) {
   if (!p?.getSettings || !p?.updateSettings) return null;
   return updateStats(p, s => {
     s.totalExercises += 1;
-    s.challengeByDevice = creditChallenge(s.challengeByDevice, p.deviceId || 'local', result);
     if (result.correct) { s.correctExercises += 1; if (['productive', 'speaking'].includes(result.recallType)) s.productiveUses += 1; }
   }, { silent: true });
 }
